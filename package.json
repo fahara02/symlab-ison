@@ -1,0 +1,19 @@
+{
+  "name": "ison-pcm",
+  "version": "1.0.0",
+  "description": "Low-latency browser PCM capture for speech streams",
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./worklet.js": "./dist/worklet.js",
+    "./worker.js": "./dist/worker.js"
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test --test-isolation=none test/*.test.mjs",
+    "prepack": "npm run build"
+  },
+  "devDependencies": { "typescript": "7.0.2" }
+}
