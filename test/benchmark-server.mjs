@@ -47,10 +47,14 @@ export async function startBenchmarkServer({ site, voices, results }) {
         return send(response, "audio/wav", await readFile(join(voices, waveFiles[Number(audio[1])])));
       }
       if (url.pathname === "/") return send(response, "text/html", await readFile(join(site, "index.html")));
+      if (url.pathname === "/icons/icon-192.png" || url.pathname === "/favicon.ico") {
+        return send(response, "image/png", await readFile(join(site, "icons", "icon-192.png")));
+      }
       if (url.pathname === "/pcm-tap.js" || /^\/assets\/[\w.-]+\.js$/.test(url.pathname)) {
         return send(response, "text/javascript", await readFile(join(site, url.pathname.slice(1))));
       }
       response.statusCode = 404;
+      console.warn(`Benchmark route missing: ${url.pathname}`);
       response.end();
     } catch (error) {
       response.statusCode = 500;

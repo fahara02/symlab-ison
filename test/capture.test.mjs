@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { MessageChannel, Worker as ThreadWorker } from "node:worker_threads";
-import { startCapture } from "../dist/index.js";
+import { prepareCapture, startCapture } from "../dist/index.js";
 
 const tapSource = (await readFile(new URL("../dist/worklet.js", import.meta.url), "utf8"))
   .replace(/\bexport\s*\{\s*\};?/, "");
@@ -18,6 +18,7 @@ function audioHost(t, rejectNative = false) {
     constructor(options) {
       this.sampleRate = options?.sampleRate ?? 48_000;
       this.closeCount = 0;
+      this.resumeCount = 0;
       this.audioWorklet = { addModule: async () => {} };
       contexts.push(this);
     }
@@ -29,7 +30,7 @@ function audioHost(t, rejectNative = false) {
         disconnect: () => { this.node = undefined; },
       };
     }
-    async resume() {}
+    async resume() { this.resumeCount++; }
     async close() { this.closeCount++; }
   }
   class AudioWorkletNode {
@@ -71,13 +72,48 @@ function audioHost(t, rejectNative = false) {
     t.after(() => original ? Object.defineProperty(globalThis, name, original) : Reflect.deleteProperty(globalThis, name));
   }
   t.after(() => Promise.all(workers.map(worker => worker.terminate())));
-  return { contexts, track, renderBlocks(count) {
+  return { contexts, workers, track, renderBlocks(count) {
     const node = contexts.at(-1).node;
     assert.ok(node, "Connect a source before rendering");
     const quantum = new Float32Array(128).fill(0.25);
     for (let i = 0; i < count; i++) node.processor.process([[quantum]]);
   } };
 }
+
+test("Page-load preparation reuses the native graph and Worker without opening a track", { timeout: 4000 }, async t => {
+  const host = audioHost(t);
+  const warm = prepareCapture();
+  await warm.ready;
+  assert.equal(host.contexts.length, 1);
+  assert.equal(host.contexts[0].sampleRate, 16_000);
+  assert.equal(host.contexts[0].resumeCount, 0);
+  assert.equal(host.contexts[0].node, undefined);
+  assert.equal(host.workers.length, 1);
+  const frames = [];
+  const options = { onEvent(event) { if (event.type === "frame") frames.push(event.samples); } };
+  const capture = await warm.start(host.track, options);
+  warm.dispose();
+  assert.equal(host.contexts[0].closeCount, 0);
+  assert.equal(host.contexts[0].resumeCount, 1);
+  assert.equal(host.contexts.length, 1);
+  assert.equal(host.workers.length, 1);
+  host.renderBlocks(3);
+  await capture.stop();
+  assert.deepEqual(frames, [320, 64]);
+  assert.equal(host.contexts[0].closeCount, 1);
+  await assert.rejects(warm.start(host.track, options), /already been used/);
+});
+
+test("Disposing an unused preparation releases the graph and Worker without resuming audio", { timeout: 4000 }, async t => {
+  const host = audioHost(t);
+  const warm = prepareCapture();
+  warm.dispose();
+  warm.dispose();
+  await assert.rejects(warm.ready, /resources closed/);
+  assert.equal(host.contexts[0].closeCount, 1);
+  assert.equal(host.contexts[0].resumeCount, 0);
+  assert.equal(host.track.readyState, "live");
+});
 
 function eventsFor(track) {
   const events = [];

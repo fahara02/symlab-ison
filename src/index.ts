@@ -4,25 +4,38 @@ import type { WorkerSetup, WorkletSetup } from "./protocol.js";
 export { sampleRate, type CaptureEvent, type PcmFrame } from "./protocol.js";
 export { pcm16ToFloat32 } from "./pcm.js";
 
-interface CaptureSettings {
+interface CaptureAssets {
   /** Try a 16 kHz context by default. Use "device" to test explicit conversion. */
   contextRate?: number | "device";
-  frameMs?: 10 | 20;
-  bufferMs?: number;
   workletUrl?: URL | string;
   workerUrl?: URL | string;
+}
+
+interface CaptureSettings {
+  frameMs?: 10 | 20;
+  bufferMs?: number;
   timeoutMs?: number;
 }
 
-export type CaptureOptions = CaptureSettings & (
+type CaptureSinkOptions = CaptureSettings & (
   { onEvent: CaptureEventListener; sink?: never } | { sink: MessagePort; onEvent?: never }
 );
+
+export type CaptureOptions = CaptureAssets & CaptureSinkOptions;
 
 export interface CaptureSession {
   readonly contextRate: number;
   /** Settles on a successful drain or fatal error. */
   readonly done: Promise<void>;
   stop(): Promise<void>;
+}
+
+export interface PreparedCapture {
+  /** Both modules have loaded. Call start from a user gesture. */
+  readonly ready: Promise<void>;
+  start(track: MediaStreamTrack, options: CaptureSinkOptions): Promise<CaptureSession>;
+  /** Release unused resources. Once started, the session owns them. */
+  dispose(): void;
 }
 
 function deferred() {
@@ -55,8 +68,87 @@ export function consumeCapture(port: MessagePort, onEvent: CaptureEventListener)
   return () => port.close();
 }
 
+function openContext(rate: number | "device") {
+  if (rate !== "device" && (!Number.isSafeInteger(rate) || rate < 8000 || rate > 192000)) {
+    throw new RangeError("Ison contextRate must be an integer between 8000 and 192000 Hz");
+  }
+  const context = new AudioContext(rate === "device" ? undefined : { sampleRate: rate });
+  if (!Number.isSafeInteger(context.sampleRate) || context.sampleRate < 8000 || context.sampleRate > 192000) {
+    void context.close().catch(() => {});
+    throw new RangeError("Ison received an unsupported audio context sample rate");
+  }
+  return context;
+}
+
+function loadCaptureAssets(options: CaptureAssets, allowDeviceFallback = true) {
+  let context: AudioContext;
+  let deviceRate = options.contextRate === "device" || !allowDeviceFallback;
+  try {
+    context = openContext(deviceRate ? "device" : options.contextRate ?? sampleRate);
+  } catch (error) {
+    if (options.contextRate !== undefined || deviceRate) throw error;
+    context = openContext("device");
+    deviceRate = true;
+  }
+  if (!context.audioWorklet) {
+    void context.close().catch(() => {});
+    throw new Error("Ison requires AudioWorklet in a secure context");
+  }
+
+  let worker: Worker | undefined;
+  let closed = false;
+  const loaded = deferred();
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    loaded.reject(new Error("Ison capture resources closed"));
+    worker?.terminate();
+    void context.close().catch(() => {});
+  };
+  void loaded.promise.catch(() => {});
+  try {
+    const worklet = context.audioWorklet.addModule(String(options.workletUrl ?? new URL("./worklet.js", import.meta.url)));
+    const ready = Promise.all([worklet, loaded.promise]).then(() => {});
+    void ready.catch(close);
+    worker = options.workerUrl
+      ? new Worker(options.workerUrl, { type: "module" })
+      : new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+    worker.onmessage = ({ data }) => { if (data === "loaded") loaded.resolve(); };
+    worker.onerror = () => loaded.reject(new Error("Ison Worker failed to load"));
+    worker.postMessage({ type: "prepare" });
+    return { context, worker, ready, close, deviceRate };
+  } catch (error) {
+    close();
+    throw error;
+  }
+}
+
+/** Load the modules before Start. This does not request or connect a track. */
+export function prepareCapture(options: CaptureAssets = {}): PreparedCapture {
+  const resources = loadCaptureAssets(options);
+  let available = true;
+  return {
+    ready: resources.ready,
+    async start(track, sink) {
+      if (!available) throw new Error("Ison prepared capture has already been used or disposed");
+      available = false;
+      try { return await startSession(track, { ...options, ...sink }, resources); }
+      catch (error) { resources.close(); throw error; }
+    },
+    dispose() {
+      if (!available) return;
+      available = false;
+      resources.close();
+    },
+  };
+}
+
 /** Start from a user gesture. The caller owns and releases the supplied track. */
-export async function startCapture(track: MediaStreamTrack, options: CaptureOptions): Promise<CaptureSession> {
+export function startCapture(track: MediaStreamTrack, options: CaptureOptions): Promise<CaptureSession> {
+  return startSession(track, options);
+}
+
+async function startSession(track: MediaStreamTrack, options: CaptureOptions, prepared?: ReturnType<typeof loadCaptureAssets>) {
   if (track.kind !== "audio" || track.readyState !== "live") throw new TypeError("Ison requires a live audio track");
   const frameMs = options.frameMs ?? 20;
   const bufferMs = options.bufferMs ?? 300;
@@ -69,37 +161,23 @@ export async function startCapture(track: MediaStreamTrack, options: CaptureOpti
     throw new TypeError("Ison requires one frame sink");
   }
   const stream = new MediaStream([track]);
-  const requested = options.contextRate ?? sampleRate;
-  if (requested !== "device" && (!Number.isSafeInteger(requested) || requested < 8000 || requested > 192000)) {
-    throw new RangeError("Ison contextRate must be an integer between 8000 and 192000 Hz");
-  }
-  const createContext = (rate?: number) => new AudioContext(rate === undefined ? undefined : { sampleRate: rate });
-  let context: AudioContext | undefined;
+  let resources = prepared ?? loadCaptureAssets(options);
   let source: MediaStreamAudioSourceNode;
   try {
-    context = createContext(requested === "device" ? undefined : requested);
-    source = context.createMediaStreamSource(stream);
+    source = resources.context.createMediaStreamSource(stream);
   } catch (error) {
-    await context?.close();
-    if (options.contextRate !== undefined) throw error;
-    context = createContext();
+    resources.close();
+    if (options.contextRate !== undefined || resources.deviceRate) throw error;
+    resources = loadCaptureAssets(options, false);
     try {
-      source = context.createMediaStreamSource(stream);
+      source = resources.context.createMediaStreamSource(stream);
     } catch (fallbackError) {
-      await context.close();
+      resources.close();
       throw fallbackError;
     }
   }
-  const graph = context;
-  if (!Number.isSafeInteger(graph.sampleRate) || graph.sampleRate < 8000 || graph.sampleRate > 192000) {
-    await graph.close();
-    throw new RangeError("Ison received an unsupported audio context sample rate");
-  }
-  const resume = graph.resume();
-  // Startup may fail before its other promises are awaited.
-  void resume.catch(() => {});
+  const { context: graph, worker } = resources;
   let tap: AudioWorkletNode | undefined;
-  let worker: Worker | undefined;
   let releaseSink: (() => void) | undefined;
   let shutdownTimer: ReturnType<typeof setTimeout> | undefined;
   let startupTimer: ReturnType<typeof setTimeout> | undefined;
@@ -124,9 +202,8 @@ export async function startCapture(track: MediaStreamTrack, options: CaptureOpti
     source.disconnect();
     tap?.disconnect();
     tap?.port.close();
-    worker?.terminate();
     releaseSink?.();
-    void graph.close().catch(() => {});
+    resources.close();
     if (error) done.reject(error);
     else done.resolve();
   }
@@ -144,9 +221,8 @@ export async function startCapture(track: MediaStreamTrack, options: CaptureOpti
     startupTimer = setTimeout(() => reject(new Error("Ison start timed out")), timeoutMs);
   });
   try {
-    if (!graph.audioWorklet) throw new Error("Ison requires AudioWorklet in a secure context");
     await Promise.race([
-      Promise.all([resume, graph.audioWorklet.addModule(String(options.workletUrl ?? new URL("./worklet.js", import.meta.url)))]),
+      Promise.all([graph.resume(), resources.ready]),
       startupTimeout,
     ]);
     tap = new AudioWorkletNode(graph, "ison-pcm-capture", {
@@ -154,9 +230,6 @@ export async function startCapture(track: MediaStreamTrack, options: CaptureOpti
       channelInterpretation: "speakers",
     });
     tap.onprocessorerror = () => settle(new Error("Ison audio worklet failed"));
-    worker = options.workerUrl
-      ? new Worker(options.workerUrl, { type: "module" })
-      : new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
     const input = new MessageChannel();
     const output = options.sink ?? new MessageChannel();
     const sink = "port1" in output ? output.port1 : output;

@@ -25,6 +25,8 @@ await capture.stop();
 
 Start capture from the application's user gesture. The example uses Vite asset imports. Configure the bundler to emit a same-origin worklet file for a strict content security policy. As an alternative, host the package's `dist` files together and pass their URLs.
 
+For a page that is likely to record, call `prepareCapture({ workerUrl, workletUrl })` on entry. It starts loading the two modules before the microphone is requested. Call the returned `start(track, { onEvent })` once from the normal Start flow, or call `dispose()` when the page leaves without recording. The first-choice graph is 16 kHz. Ison falls back to device-rate conversion if the browser rejects the default source graph.
+
 Read frame buffers synchronously. Copy the valid prefix if retaining bytes after the callback. For a sink on another Worker, pass its `MessagePort` as `sink` in place of `onEvent` and call `consumeCapture(port, handler)` on that Worker. Use `capture.done` to observe a fatal error before Stop. A stalled receiver exhausts a bounded buffer and gets a terminal error with the first undelivered output offset. Stop drains the partial frame and waits for the sink to acknowledge it. The caller continues to own the track.
 
 ## recorded integration
@@ -39,9 +41,9 @@ For ElevenLabs, keep the capture frame size independent of the network message s
 
 ## Reproduce the checks
 
-Install dependencies with npm and run `npm test`. Run `npm pack --pack-destination output` to build the tarball. Install that tarball into `output/recorded-lab` and run `node test/serve-comparison.mjs` with the recorded toolchain available in `.\voices`. A different checkout or fixture directory can be selected with `SYMLAB_SOURCE` and `ISON_VOICES`. Open the printed loopback address and run the comparison. Results are written under `output/recorded-lab`.
+Install dependencies with npm and run `npm test`. Run `npm pack --pack-destination output` to build the tarball. `node test/serve-comparison.mjs` compares the legacy checkout at `.\voices` with the integrated snapshot at `output/recorded-integration`. The candidate needs its vendored Ison dependency installed. Use `SYMLAB_SOURCE` for a different legacy checkout, `ISON_CANDIDATE` for a different integrated checkout, or `ISON_VOICES` for a different recording directory. Open the printed loopback address and run the comparison. Results are written under `output/recorded-lab`.
 
-Run `node test/compare-threads.mjs` for the timed Node replay. It exercises the packed Worklet implementation through a simulated render callback and the production Worker on Node threads. Set `ISON_REPLAY_SECONDS=all` to use all six complete recordings. Use `ISON_REPLAY_HZ=44100` or `48000` for the simulated device rate and `ISON_REPLAY_FRAME_MS=10` or `20` for the Ison frame size. The browser lab exercises Web Audio, Vite assets, and browser scheduling.
+For the timed Node replay, install the tarball into `output/recorded-lab` and run `node test/compare-threads.mjs`. It exercises the packed Worklet implementation through a simulated render callback and the production Worker on Node threads. Set `ISON_REPLAY_SECONDS=all` to use all six complete recordings. Use `ISON_REPLAY_HZ=44100` or `48000` for the simulated device rate and `ISON_REPLAY_FRAME_MS=10` or `20` for the Ison frame size. The browser lab exercises Web Audio, Vite assets, and browser scheduling.
 
 ### Remote browser benchmark
 
@@ -54,8 +56,8 @@ cd ison-benchmark
 ISON_VOICES=/path/to/voice-benchmark node benchmark-server.mjs
 ```
 
-Use the browser on the benchmark machine to open the printed loopback URL and select **Run capture comparison**. The page offers 48 kHz or 44.1 kHz explicit resampling, full recordings or four-second excerpts, repeat-start timings, a prescription editing workload using recorded's editor, a live microphone check, and a 30-minute continuity run. Results are saved under `results/`. Running the browser on a different machine measures that browser's audio scheduling.
+Use the browser on the benchmark machine to open the printed loopback URL and select **Run capture comparison**. The comparison defaults to all six complete recordings. The rate selector sets the replay source and Ison's explicit resampler input. The report includes each capture graph's actual rate, including the rate recorded selects on the device. Repeat-start timings include both API setup and time to the first frame. The page also offers four-second excerpts, a prescription editing workload using recorded's editor, a live microphone check, and a 30-minute continuity run. Results are saved under `results/`. Running the browser on a different machine measures that browser's audio scheduling.
 
-From the Ison checkout, run `node test/read-browser-evidence.mjs [report.json ...]` to check completed reports against the six reference recordings and calculate the measured p95 gain. With no arguments it reads reports already saved by the local benchmark. Record the physical device model separately because the browser identifier alone can also describe an emulated device.
+Run `node read-browser-evidence.mjs` from the unpacked bundle to check saved reports against the six reference recording fingerprints and calculate the measured p95 gain. From the Ison checkout, use `node test/read-browser-evidence.mjs [report.json ...]`. The 30-minute report includes a byte-for-byte comparison of the Ison PCM stream and the PCM written by recorded's WAV encoder, including the final partial frame. The report keeps the target, source audio clock and received PCM counts even on failure, with the first observed timing shortfall or frame offset gap. Record the physical device model separately because the browser identifier alone can also describe an emulated device.
 
 [Implementation plan](./ison_plan.md) · [Measured replay results](./benchmark-results.md)
