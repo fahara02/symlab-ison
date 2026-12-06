@@ -36,6 +36,8 @@ const alibaba = await resolveAlibaba(env);
 const cloud = flag("--cloud");
 const fast = flag("--fast");
 const model = opt("--model", "small");
+const device = opt("--device", "cpu");
+const compute = opt("--compute", device === "cuda" ? "int8_float16" : "int8");
 const lanes = opt("--providers", "local,elevenlabs,dashscope,openrouter").split(",").map(s => s.trim());
 const lang = opt("--lang", "all");
 if (!["all", "en", "bn"].includes(lang)) throw new Error(`--lang must be en, bn, or all (got ${lang})`);
@@ -57,7 +59,7 @@ for (const language of lang === "all" ? ["en", "bn"] : [lang]) {
 }
 if (!corpus.length) throw new Error(`No recordings in corpus/${lang}`);
 console.log(`corpus: ${corpus.length} recordings (${lang}) — ${corpus.filter(c => c.group === "recorded").length} recorded, ${corpus.filter(c => c.group === "voa-indian-english").length} VOA samples`);
-console.log(`providers: local faster-whisper ${model}${cloud ? " + cloud (owner consent)" : " (cloud disabled; pass --cloud)"}; pacing: ${fast ? "fast" : "real-time 20 ms"}`);
+console.log(`providers: local faster-whisper ${model} (${device}/${compute})${cloud ? " + cloud (owner consent)" : " (cloud disabled; pass --cloud)"}; pacing: ${fast ? "fast" : "real-time 20 ms"}`);
 
 // ---- run ----------------------------------------------------------------
 const rows = [];
@@ -79,7 +81,7 @@ for (const item of corpus) {
   process.stdout.write(`  ${String(item.id).slice(0, 8)} (${item.language}, ${capture.seconds.toFixed(1)}s) local…`);
   if (lanes.includes("local")) {
     try {
-      const local = score(await localWhisper(wavPath, { model, language: item.language }));
+      const local = score(await localWhisper(wavPath, { model, language: item.language, device, compute }));
       runs.push(local);
       process.stdout.write(` WER ${(local.wer * 100).toFixed(1)}% in ${local.totalSeconds.toFixed(1)}s`);
     } catch (error) {
@@ -114,12 +116,13 @@ for (const item of corpus) {
 // ---- summary + report -----------------------------------------------------
 const { summary, captureSummary } = summarize(rows);
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+const modelTag = model.replace(/[\/\\:]/g, "-");
 const jsonName = `benchmark-${lang}-${stamp}.json`;
-const reportName = lang === "all" ? `report-${model}.md` : `report-${lang}-${model}.md`;
+const reportName = lang === "all" ? `report-${modelTag}.md` : `report-${lang}-${modelTag}.md`;
 const report = {
   checkedAt: new Date().toISOString(),
   machine: { platform: process.platform, arch: process.arch, cpus: os.cpus().length, cpu: os.cpus()[0]?.model, node: process.version },
-  config: { model, cloud, pacing: fast ? "fast" : "real-time-20ms", frameMs, lang },
+  config: { model, device, compute, cloud, pacing: fast ? "fast" : "real-time-20ms", frameMs, lang },
   consent: cloud ? "Owner authorized cloud runs for this benchmark on 2026-12-07 (overrides per-recording cloudAllowed=false)." : "Local only; no audio left the machine.",
   captureSummary, summary, rows,
 };

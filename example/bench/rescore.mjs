@@ -32,8 +32,8 @@ report.rescoredAt = new Date().toISOString();
 await writeFile(file, JSON.stringify(report, null, 2));
 
 const lang = report.config.lang ?? "all";
-const model = report.config.model ?? "base";
-const reportName = lang === "all" ? `report-${model}.md` : `report-${lang}-${model}.md`;
+const modelTag = (report.config.model ?? "base").replace(/[\/\\:]/g, "-");
+const reportName = lang === "all" ? `report-${modelTag}.md` : `report-${lang}-${modelTag}.md`;
 await writeFile(join(results, reportName), renderReport(report, basename(file)));
 const pct = value => value == null ? "—" : `${(value * 100).toFixed(1)}%`;
 console.log(`rescored: ${basename(file)}`);
