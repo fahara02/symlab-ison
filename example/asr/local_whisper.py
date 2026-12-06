@@ -1,8 +1,24 @@
 import argparse
 import json
+import os
 import sys
 import time
 import wave
+
+# CTranslate2's CUDA lane delay-loads cuBLAS/cuDNN. The pip NVIDIA wheels ship
+# those DLLs under site-packages/nvidia/*/bin, which is not on the DLL search
+# path by default — prepend them to PATH (CT2's loader uses the classic
+# LoadLibrary search; os.add_dll_directory alone is not honored).
+if sys.platform == "win32":
+    import site
+    for sp in site.getsitepackages():
+        nvidia = os.path.join(sp, "nvidia")
+        if os.path.isdir(nvidia):
+            for sub in os.listdir(nvidia):
+                bin_dir = os.path.join(nvidia, sub, "bin")
+                if os.path.isdir(bin_dir):
+                    os.environ["PATH"] = bin_dir + os.pathsep + os.environ.get("PATH", "")
+                    os.add_dll_directory(bin_dir)
 
 import numpy as np
 from faster_whisper import WhisperModel
@@ -46,17 +62,26 @@ def main():
 
     audio = load_wav(args.wav)
     t0 = time.perf_counter()
-    model = WhisperModel(args.model, device=args.device, compute_type=args.compute, cpu_threads=args.threads)
+    threads = args.threads
+    try:
+        model = WhisperModel(args.model, device=args.device, compute_type=args.compute, cpu_threads=threads)
+    except RuntimeError as error:
+        # MKL can fail to allocate even at load under system memory pressure.
+        if "mkl_malloc" not in str(error) or threads == 1:
+            raise
+        threads = 1
+        model = WhisperModel(args.model, device=args.device, compute_type=args.compute, cpu_threads=threads)
     t1 = time.perf_counter()
     try:
         parts, segs, info = run_transcribe(model, audio, args.language)
     except RuntimeError as error:
         # MKL scratch allocation can fail under system memory pressure on long
         # fallback generations. Retry once single-threaded (bounded scratch).
-        if "mkl_malloc" not in str(error) or args.threads == 1:
+        if "mkl_malloc" not in str(error) or threads == 1:
             raise
         del model
-        model = WhisperModel(args.model, device=args.device, compute_type=args.compute, cpu_threads=1)
+        threads = 1
+        model = WhisperModel(args.model, device=args.device, compute_type=args.compute, cpu_threads=threads)
         parts, segs, info = run_transcribe(model, audio, args.language)
     t2 = time.perf_counter()
 

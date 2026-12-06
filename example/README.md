@@ -39,6 +39,11 @@ mic → getUserMedia → Ison prepareCapture()/start()          [browser, native
 uv venv --python 3.12 .venv
 uv pip install --python .venv\Scripts\python.exe faster-whisper
 
+# 1b. Optional GPU lane (NVIDIA, CUDA 12): needed for medium-class models on
+#     memory-tight machines — CPU int8 medium load can hit Windows commit limits.
+uv pip install --python .venv\Scripts\python.exe nvidia-cublas-cu12 nvidia-cudnn-cu12
+#     then run with: --device cuda  (compute defaults to int8_float16)
+
 # 2. Server dependency
 npm install
 
@@ -68,7 +73,8 @@ node server.mjs --model base    # faster local model (6.4% vs 4.1% recorded WER-
 node bench/corpus.mjs           # populate corpus/en + corpus/bn (idempotent)
 node bench/run.mjs --lang en    # English benchmark, local only (default model: small)
 node bench/run.mjs --lang en --cloud   # definitive English comparison, all providers
-node bench/run.mjs --lang bn    # Bengali (deferred research case — see below)
+node bench/run.mjs --lang bn    # Bengali, stock local model (fails — see Bengali verdict)
+node bench/run.mjs --lang bn --model SayedShaun/bengali-whisper-medium-ct2 --device cuda   # Bengali fine-tune on GPU (11.6% WER)
 node bench/run.mjs --cloud      # all languages, all providers (owner consent required)
 node bench/run.mjs --cloud --providers local,elevenlabs,openrouter   # skip a lane
 node bench/run.mjs --fast       # no pacing (ASR numbers identical, ingest metrics not meaningful)
@@ -108,8 +114,8 @@ is the opt-in switch and the report records the consent basis.
 - **No PyAV in the ASR path**: faster-whisper 1.2.1's decoder is incompatible with av ≥ 19;
   16 kHz mono WAV is decoded with stdlib `wave` and passed as a float32 array.
 - **Bounded MKL memory**: CPU threads default to 4 (not all 12), and an `mkl_malloc`
-  failure triggers one single-threaded retry — long fallback generations on difficult
-  audio can exhaust MKL scratch under system memory pressure.
+  failure triggers one single-threaded retry — at **model load or during generation**
+  (both observed under system memory pressure on this 16 GB machine).
 - **Anti-loop decoding**: `condition_on_previous_text=False` stops whisper
   repetition/hallucination loops (a Bengali clip looped 97 s with it enabled).
 - **Lane isolation**: a dead credential or provider error disables that lane only;
@@ -131,10 +137,10 @@ the script is the reproducible source of truth:
   pronunciation guide, public domain): *Bangaru Laxman*, *Hyderabad*, *Karnataka*.
   Reference = the pronounced term; these are accent smoke tests, not statistically
   meaningful WER samples.
-- **`corpus/bn/` — 3 Bengali recordings (deferred research case):** whisper `base`/`small`
-  score poorly on these (transliteration, mixed-script hallucination, repetition loops)
-  while ElevenLabs scores 1.3–7.4% WER on the same audio. Bengali needs more research
-  (larger local models, fine-tuning, or cloud-first); it is benchmarked last, separately.
+- **`corpus/bn/` — 3 Bengali recordings (research case, solved):** stock whisper
+  `base`/`small` fail on these (transliteration, mixed-script hallucination,
+  repetition loops); a Bengali fine-tune on GPU fixes local processing — see
+  "Best Bengali pipeline" below.
 
 Reports are per language and local model: `results/report-en-small.md`,
 `results/report-en-base.md`, `results/report-bn-<model>.md`, each with a timestamped
@@ -171,9 +177,38 @@ paced replay, all four lanes. Full data: `results/report-en-small.md` and
 - Capture path: 0 frame gaps across all runs; worst frame-interval p95 ≈ 33 ms vs
   20 ms nominal (Windows timer granularity under replay).
 
-**Bengali is the deferred research case** (`corpus/bn`): local whisper base/small
-fail badly (transliteration, mixed-script hallucination) while ElevenLabs scores
-1.3–7.4% WER. Next steps there: larger/finetuned local models vs cloud-first.
+## Best Bengali pipeline (checked 7 December 2026)
+
+Three Bengali recordings (17–22 s clean read speech), real-time paced replay.
+Research: `private/research/hermes/bengali-asr-research.md` (gitignored). Full
+data: `results/report-bn-small.md` (cloud baseline) and
+`results/report-bn-SayedShaun-bengali-whisper-medium-ct2.md`. **Read CER first
+for Bengali** — word-boundary inconsistency inflates WER.
+
+| Pipeline | WER | CER | Latency/clip | RTF | Offline |
+| --- | --- | --- | --- | --- | --- |
+| **ElevenLabs scribe_v2** | **3.8%** | **3.5%** | 2.50 s | 0.13× | no |
+| **Local tugstugi fine-tune (GPU)** | 11.6% | 10.4% | 4.66 s | 0.25× | **yes** |
+| OpenRouter gemini-3.5-flash-lite | 23.0% | 21.2% | 2.72 s | 0.15× | no |
+| Alibaba qwen-audio-3.0-asr-flash | 53.3% | 44.9% | 2.63 s | 0.14× | no |
+| Local faster-whisper medium (stock, GPU) | 98.9% | 98.6% | 40.33 s | 2.09× | yes |
+| Local faster-whisper small (stock) | 100.0% | 116.8% | 88.38 s | 4.53× | yes |
+
+- **Stock Whisper cannot do Bengali** at any size: small 100% WER, stock `medium`
+  on GPU still 98.9% WER / 98.6% CER (same architecture as the fine-tune — the
+  87-point gap is purely the Bengali training). Published large-v3 zero-shot
+  results (73–84% WER) confirm scaling stock models is not the fix.
+- **The local fix is a Bengali fine-tune**: `SayedShaun/bengali-whisper-medium-ct2`
+  (int8 CT2 conversion of the tugstugi Bengali.AI Kaggle 1st-place weights,
+  Apache-2.0) scores **11.6% WER / 10.4% CER at RTF 0.25×** on the RTX 4050 —
+  correct Bengali script, no hallucination, fully offline:
+  `node bench/run.mjs --lang bn --model SayedShaun/bengali-whisper-medium-ct2 --device cuda`
+- **Best cloud: ElevenLabs** (3.5% CER on clean read speech). Alibaba hallucinated
+  a counting sequence on one clip — global models trail on Bangla. For broader
+  Bengali (dialects, medical, code-switching), research points to Sarvam/Soniox
+  specialists (not yet wired in).
+- GPU lane requirements: `nvidia-cublas-cu12` + `nvidia-cudnn-cu12` wheels (see
+  Setup); CPU medium loads are commit-fragile on 16 GB machines under load.
 
 ## API sources (verified 7 December 2026)
 

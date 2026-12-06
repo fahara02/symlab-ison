@@ -11,11 +11,13 @@ const script = join(here, "..", "asr", "local_whisper.py");
  * default local provider, with Silero VAD filtering. Runs fully offline once the
  * model is cached. Returns {text, language, loadSeconds, transcribeSeconds, ...}.
  */
-export function localWhisper(wavPath, { model = "base", language, threads } = {}) {
+export function localWhisper(wavPath, { model = "base", language, threads, device, compute } = {}) {
   return new Promise((resolve, reject) => {
     const args = [script, wavPath, "--model", model];
     if (language) args.push("--language", language);
     if (threads) args.push("--threads", String(threads));
+    if (device) args.push("--device", device);
+    if (compute) args.push("--compute", compute);
     const child = spawn(python, args, { stdio: ["ignore", "pipe", "pipe"] });
     let out = "", err = "";
     child.stdout.on("data", d => { out += d; });

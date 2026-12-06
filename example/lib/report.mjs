@@ -61,7 +61,7 @@ export function renderReport(report, jsonName) {
   const lines = [
     `# Ison example pipeline — ASR benchmark (${lang}, local: ${config.model})`,
     ``,
-    `Checked ${report.checkedAt.slice(0, 10)} · ${machine.cpu} (${machine.cpus} threads) · Node ${machine.node} · local model: faster-whisper \`${config.model}\` int8 CPU + Silero VAD · pacing: ${config.pacing}`,
+    `Checked ${report.checkedAt.slice(0, 10)} · ${machine.cpu} (${machine.cpus} threads) · Node ${machine.node} · local model: faster-whisper \`${config.model}\` ${config.compute ?? "int8"} ${(config.device ?? "cpu").toUpperCase()} + Silero VAD · pacing: ${config.pacing}`,
     ``,
     `Consent: ${report.consent}`,
     ``,
