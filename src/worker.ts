@@ -3,11 +3,15 @@ import { sampleRate, type CaptureEvent, type InputMessage, type SinkReply, type 
 import { StreamingResampler } from "./resampler.js";
 
 const owner = globalThis as unknown as {
-  onmessage: (event: MessageEvent<WorkerSetup>) => void;
+  onmessage: (event: MessageEvent<WorkerSetup | { type: "prepare" }>) => void;
   postMessage(message: string | { error: string } | { fault: string }): void;
 };
 
 owner.onmessage = ({ data: setup }) => {
+  if ("type" in setup) {
+    owner.postMessage("loaded");
+    return;
+  }
   try {
     capture(setup);
     owner.postMessage("ready");
