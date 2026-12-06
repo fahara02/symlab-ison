@@ -116,7 +116,7 @@ function loadCaptureAssets(options: CaptureAssets, allowDeviceFallback = true) {
     worker.onmessage = ({ data }) => { if (data === "loaded") loaded.resolve(); };
     worker.onerror = () => loaded.reject(new Error("Ison Worker failed to load"));
     worker.postMessage({ type: "prepare" });
-    return { context, worker, ready, close, deviceRate };
+    return { context, worker, ready, close, deviceRate, isClosed: () => closed };
   } catch (error) {
     close();
     throw error;
@@ -127,11 +127,16 @@ function loadCaptureAssets(options: CaptureAssets, allowDeviceFallback = true) {
 export function prepareCapture(options: CaptureAssets = {}): PreparedCapture {
   const resources = loadCaptureAssets(options);
   let available = true;
+  let loadError: Error | undefined;
+  void resources.ready.catch(error => { loadError = error instanceof Error ? error : new Error(String(error)); });
   return {
     ready: resources.ready,
     async start(track, sink) {
       if (!available) throw new Error("Ison prepared capture has already been used or disposed");
       available = false;
+      // A failed load already closed the graph; surface the load error instead of
+      // letting the device-rate fallback silently reload fresh assets.
+      if (resources.isClosed()) throw loadError ?? new Error("Ison prepared capture failed to load");
       try { return await startSession(track, { ...options, ...sink }, resources); }
       catch (error) { resources.close(); throw error; }
     },
@@ -166,8 +171,9 @@ async function startSession(track: MediaStreamTrack, options: CaptureOptions, pr
   try {
     source = resources.context.createMediaStreamSource(stream);
   } catch (error) {
+    const unusable = resources.isClosed();
     resources.close();
-    if (options.contextRate !== undefined || resources.deviceRate) throw error;
+    if (options.contextRate !== undefined || resources.deviceRate || unusable) throw error;
     resources = loadCaptureAssets(options, false);
     try {
       source = resources.context.createMediaStreamSource(stream);
@@ -242,7 +248,11 @@ async function startSession(track: MediaStreamTrack, options: CaptureOptions, pr
       if (data.error) settle(new Error(data.error));
       if (data.fault) {
         clearTimeout(shutdownTimer);
-        shutdownTimer = setTimeout(() => settle(new Error(data.fault)), timeoutMs);
+        // The terminal error event is already queued to the sink. An external sink
+        // owes no reply, so settle after a short bounded grace that lets the event
+        // dispatch. An onEvent sink replies "failed" via the worker, with the drain
+        // timeout as the backstop for a throwing handler.
+        shutdownTimer = setTimeout(() => settle(new Error(data.fault)), options.sink ? Math.min(timeoutMs, 250) : timeoutMs);
       }
     };
     worker.onerror = () => settle(new Error("Ison Worker failed"));

@@ -8,7 +8,7 @@ import { prepareCapture, startCapture } from "../dist/index.js";
 const tapSource = (await readFile(new URL("../dist/worklet.js", import.meta.url), "utf8"))
   .replace(/\bexport\s*\{\s*\};?/, "");
 
-function audioHost(t, rejectNative = false) {
+function audioHost(t, rejectNative = false, failWorklet = false) {
   const track = Object.assign(new EventTarget(), {
     kind: "audio", readyState: "live", muted: false,
     stop() { throw new Error("Ison must preserve the caller's track"); },
@@ -19,7 +19,9 @@ function audioHost(t, rejectNative = false) {
       this.sampleRate = options?.sampleRate ?? 48_000;
       this.closeCount = 0;
       this.resumeCount = 0;
-      this.audioWorklet = { addModule: async () => {} };
+      this.audioWorklet = { addModule: async () => {
+        if (failWorklet) throw new Error("Host worklet module failed to load");
+      } };
       contexts.push(this);
     }
     createMediaStreamSource(stream) {
@@ -165,4 +167,31 @@ test("Mute, unmute and track end are reported, and track end drains the capture"
   assert.deepEqual(events.filter(event => event.type === "track").map(event => event.state), ["muted", "unmuted", "ended"]);
   assert.deepEqual(events.at(-1), { type: "end", samples: 384 });
   assert.equal(host.contexts[0].closeCount, 1);
+});
+
+test("A failed preparation surfaces the load error from start instead of silently reloading", { timeout: 4000 }, async t => {
+  const host = audioHost(t, false, true);
+  const warm = prepareCapture();
+  await assert.rejects(warm.ready, /worklet module failed to load/);
+  await assert.rejects(warm.start(host.track, { onEvent() {} }), /worklet module failed to load/);
+  assert.equal(host.contexts.length, 1, "No fallback graph may be created after a failed load");
+  assert.equal(host.contexts[0].closeCount, 1);
+  assert.equal(host.contexts[0].resumeCount, 0);
+});
+
+test("A fatal worker error settles an external sink promptly without a reply", { timeout: 4000 }, async t => {
+  const host = audioHost(t);
+  const output = new MessageChannel();
+  const events = [];
+  output.port1.onmessage = ({ data }) => { events.push(data); }; // never replies, never recycles
+  const capture = await startCapture(host.track, { sink: output.port2, frameMs: 20, bufferMs: 20, timeoutMs: 3000 });
+  host.renderBlocks(20);
+  const began = performance.now();
+  const error = await capture.done.then(() => { throw new Error("Expected a fatal rejection"); }, e => e);
+  assert.match(error.message, /buffer exhausted/);
+  assert.ok(performance.now() - began < 1500, "Fault must not wait for the drain timeout");
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(events.at(-1).type, "error");
+  assert.equal(events.at(-1).message, error.message);
+  output.port1.close();
 });
