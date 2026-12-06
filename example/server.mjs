@@ -22,6 +22,8 @@ const keys = credentials(env);
 const alibaba = await resolveAlibaba(env);
 const port = Number(opt("--port", "8787"));
 const model = opt("--model", "small");
+const device = opt("--device", "cpu");
+const compute = opt("--compute", device === "cuda" ? "int8_float16" : "int8");
 const cloud = flag("--cloud");
 const voices = opt("--voices", "./voices/data/voice-benchmark");
 const results = join(here, "results");
@@ -101,7 +103,7 @@ wss.on("connection", ws => {
           rtf: capture.seconds ? run.totalSeconds / capture.seconds : null,
         });
         try {
-          runs.push(score(await localWhisper(wavPath, { model, language })));
+          runs.push(score(await localWhisper(wavPath, { model, language, device, compute })));
         } catch (error) {
           runs.push({ provider: "local-faster-whisper", model, error: String(error.message ?? error) });
         }
@@ -132,7 +134,7 @@ function basename(path) { return path.split(/[\\/]/).pop(); }
 
 server.listen(port, () => {
   console.log(`Ison example pipeline on http://localhost:${port}`);
-  console.log(`  local ASR: faster-whisper ${model} (CPU int8, Silero VAD)`);
+  console.log(`  local ASR: faster-whisper ${model} (${device}/${compute}, Silero VAD)`);
   console.log(`  cloud ASR: ${cloud ? "ENABLED (owner consent)" : "disabled — pass --cloud to enable"}`);
   console.log(`  keys present: ${Object.entries(keys).filter(([k, v]) => v && k !== "dashscopeBaseUrl").map(([k]) => k).join(", ") || "none"}`);
   console.log(`  alibaba lane: ${alibaba ? `${alibaba.asrModel} via ${alibaba.source}` : "no credentials"}`);

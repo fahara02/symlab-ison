@@ -69,6 +69,7 @@ cache; afterwards everything local runs fully offline.
 node server.mjs                 # http://localhost:8787 — local ASR only (consent-safe)
 node server.mjs --cloud         # + ElevenLabs / Alibaba / OpenRouter (explicit consent)
 node server.mjs --model base    # faster local model (6.4% vs 4.1% recorded WER-ITN)
+node server.mjs --device cuda --model SayedShaun/bengali-whisper-medium-ct2   # live Bengali on GPU
 
 node bench/corpus.mjs           # populate corpus/en + corpus/bn (idempotent)
 node bench/run.mjs --lang en    # English benchmark, local only (default model: small)
