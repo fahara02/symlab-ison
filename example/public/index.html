@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ison capture pipeline — local + cloud ASR benchmark</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; line-height: 1.45; }
+  h1 { font-size: 1.4rem; }
+  fieldset { border: 1px solid #8884; border-radius: 8px; margin-bottom: 1rem; }
+  button { font-size: 1rem; padding: .5rem 1.2rem; margin-right: .5rem; }
+  table { border-collapse: collapse; width: 100%; margin-top: .5rem; }
+  th, td { border: 1px solid #8884; padding: .35rem .6rem; text-align: left; font-size: .9rem; }
+  code, .mono { font-family: ui-monospace, monospace; font-size: .85rem; }
+  #status { font-weight: 600; }
+  .transcript { white-space: pre-wrap; background: #8881; padding: .5rem; border-radius: 6px; margin-top: .3rem; }
+  .muted { opacity: .7; font-size: .85rem; }
+</style>
+</head>
+<body>
+<h1>Ison native-rate capture → local processing pipeline</h1>
+<p class="muted">
+  Capture: <code>prepareCapture()</code> on page load, 16 kHz native graph (device-rate fallback), 20 ms PCM16 frames over WebSocket.
+  Processing: faster-whisper locally; cloud providers only when the server runs with <code>--cloud</code>.
+</p>
+<fieldset>
+  <legend>Session</legend>
+  <p>Preparation: <span id="prep" class="mono">loading…</span></p>
+  <p>
+    <label>Reference script (optional, for WER):
+      <select id="reference"><option value="">— none —</option></select>
+    </label>
+  </p>
+  <p>
+    <button id="start" disabled>Start capture</button>
+    <button id="stop" disabled>Stop &amp; transcribe</button>
+    <span id="status">idle</span>
+  </p>
+  <p class="mono" id="live"></p>
+</fieldset>
+<fieldset>
+  <legend>Results</legend>
+  <div id="results"><p class="muted">No run yet.</p></div>
+</fieldset>
+<script type="module" src="./capture.js"></script>
+</body>
+</html>

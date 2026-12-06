@@ -39,6 +39,10 @@ recorded already consumes Float32 for phrase detection and writes PCM16 into the
 
 For ElevenLabs, keep the capture frame size independent of the network message size. Start a provider comparison at 100 ms per socket send, which groups five 20 ms Ison frames. Measure first partial and final commit separately. [ElevenLabs chunk and commit guidance](https://elevenlabs.io/docs/eleven-api/guides/how-to/speech-to-text/realtime/transcripts-and-commit-strategies).
 
+## Example pipeline
+
+[`example/`](./example/README.md) is a complete capture-to-transcript pipeline: the browser page prepares Ison on load, captures at the native 16 kHz graph, and streams 20 ms PCM16 frames to a local server that checks continuity, runs faster-whisper locally (Silero VAD, offline), and optionally compares ElevenLabs, Alibaba, and OpenRouter ASR. Every run scores WER/CER against reference scripts and reports latency and real-time factors. Cloud providers are opt-in (`--cloud`); local-only is the default.
+
 ## Reproduce the checks
 
 Install dependencies with npm and run `npm test`. Run `npm pack --pack-destination output` to build the tarball. `node test/serve-comparison.mjs` compares the legacy checkout at `.\voices` with the integrated snapshot at `output/recorded-integration`. The candidate needs its vendored Ison dependency installed. Use `SYMLAB_SOURCE` for a different legacy checkout, `ISON_CANDIDATE` for a different integrated checkout, or `ISON_VOICES` for a different recording directory. Open the printed loopback address and run the comparison. Results are written under `output/recorded-lab`.

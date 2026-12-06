@@ -1,0 +1,15 @@
+{
+  "name": "ison-example",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Ison native-rate capture pipeline: local + cloud ASR benchmark with accuracy (WER) and latency checks",
+  "scripts": {
+    "start": "node server.mjs",
+    "bench": "node bench/run.mjs",
+    "samples": "node bench/samples.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

@@ -1,0 +1,8 @@
+node_modules/
+.venv/
+.env
+corpus/
+results/*.wav
+results/*.mp3
+results/*.ogg
+results/*.json
