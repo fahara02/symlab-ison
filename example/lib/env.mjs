@@ -24,9 +24,9 @@ export async function loadEnv(path) {
 export function credentials(env) {
   return {
     openrouter: env.OPENROUTER_API_KEY || "",
-    elevenlabs: env.ELEVENLABS_API_KEY || env.ELEVENLABS_API_KEY || env.ELEVENLABS_API_KEY || "",
-    dashscope: env.DASHSCOPE_API_KEY || env.DASHSCOPE_API_KEY || "",
-    dashscopeBaseUrl: env.DASHSCOPE_BASE_URL || env.DASHSCOPE_BASE_URL || "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    elevenlabs: env.ELEVENLABS_API_KEY || "",
+    dashscope: env.DASHSCOPE_API_KEY || "",
+    dashscopeBaseUrl: env.DASHSCOPE_BASE_URL || "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
   };
 }
 
@@ -45,11 +45,8 @@ export async function loadBlProfile(path) {
 }
 
 /**
- * Alibaba lane resolution. The bl CLI token-plan profile is preferred: its key is
- * verified working (7 Dec 2026) with qwen-audio-3.0-asr-flash on the native
- * multimodal endpoint. The recorded .env [redacted] key is revoked (401) and the
- * local/private-env [redacted] key authenticates but its free ASR quota is exhausted (403).
- * Falls back to .env keys on the OpenAI-compatible route when bl is absent.
+ * Alibaba lane resolution. Prefer the bl CLI token-plan profile when configured;
+ * otherwise fall back to .env keys on the OpenAI-compatible route.
  */
 export async function resolveAlibaba(env) {
   const bl = await loadBlProfile();

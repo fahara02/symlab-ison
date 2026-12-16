@@ -15,7 +15,7 @@ WER-ITN scores after digit→word normalization (fair to providers that emit "23
 | alibaba-dashscope | 6 | 27.4% | 27.0% | 10.5% | 1.19 | 0.23× | 0 |
 | openrouter | 6 | 27.6% | 19.1% | 14.6% | 2.09 | 0.55× | 0 |
 
-## recorded subset (full-sentence recordings — the meaningful accuracy signal)
+## Recorded subset (full-sentence recordings — the meaningful accuracy signal)
 
 | Provider | n | WER | WER-ITN | Latency (s) | RTF |
 | --- | --- | --- | --- | --- | --- |

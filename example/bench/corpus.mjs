@@ -1,13 +1,13 @@
 /**
  * Build the language-split corpus folders:
- *   corpus/en  — English recordings (recorded en + VOA Indian English samples)
- *   corpus/bn  — Bengali recordings (recorded bn)
+ *   corpus/en  — English recordings (recorded clips + VOA Indian English samples)
+ *   corpus/bn  — Bengali recordings (recorded clips)
  *
- * Copies WAV + reference JSON from the recorded benchmark dir and the downloaded
+ * Copies WAV + reference JSON from the local voices directory and the downloaded
  * samples. Idempotent. The corpus audio is owner-recorded and gitignored; this
  * script is the reproducible way to populate it.
  *
- *   node bench/corpus.mjs [--voices ./voices/data/voice-benchmark]
+ *   node bench/corpus.mjs [--voices ../voices]
  */
 import { readFile, readdir, mkdir, copyFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -18,7 +18,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const example = join(here, "..");
 const args = process.argv.slice(2);
 const opt = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback; };
-const voices = opt("--voices", "./voices/data/voice-benchmark");
+const voices = opt("--voices", process.env.SYMLAB_VOICES ?? join(example, "voices"));
 
 const counts = { en: 0, bn: 0 };
 async function place(meta, sourceDir, group) {

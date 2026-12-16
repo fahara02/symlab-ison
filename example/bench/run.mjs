@@ -30,7 +30,7 @@ const args = process.argv.slice(2);
 const flag = name => args.includes(name);
 const opt = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback; };
 
-const env = await loadEnv(opt("--env", process.env.SYMLAB_ENV ?? "./voices/.env"));
+const env = await loadEnv(opt("--env", process.env.SYMLAB_ENV ?? join(example, ".env")));
 const keys = credentials(env);
 const alibaba = await resolveAlibaba(env);
 const cloud = flag("--cloud");

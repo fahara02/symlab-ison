@@ -4,4 +4,4 @@ output/
 private/
 site/
 *.tgz
-integration/recorded/
+integration/

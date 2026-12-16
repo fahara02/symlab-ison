@@ -3,7 +3,7 @@
  * provider and print OK or the error. For Alibaba, try both the workspace
  * (token-plan) base URL and the international DashScope endpoint.
  *
- *   node bench/probe.mjs [--env ./voices/.env]
+ *   node bench/probe.mjs [--env ../.env]
  */
 import { readFile } from "node:fs/promises";
 import { join, dirname } from "node:path";
@@ -14,7 +14,7 @@ import { elevenlabs, dashscope, openrouter } from "../lib/asr-cloud.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const opt = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback; };
-const env = await loadEnv(opt("--env", process.env.SYMLAB_ENV ?? "./voices/.env"));
+const env = await loadEnv(opt("--env", process.env.SYMLAB_ENV ?? join(here, "..", ".env")));
 const keys = credentials(env);
 const wav = join(here, "..", "samples", "hyderabad.wav");
 
