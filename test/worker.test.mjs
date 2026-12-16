@@ -16,25 +16,44 @@ async function fixture(t, outputSlots = 4, observeRecycle = false) {
     await worker.terminate();
   });
   const ready = once(worker, "message");
-  worker.postMessage({
-    input: input.port2, output: output.port2, inputRate: 16_000, frameSamples: 320, outputSlots,
-  }, [input.port2, output.port2]);
+  worker.postMessage(
+    {
+      input: input.port2,
+      output: output.port2,
+      inputRate: 16_000,
+      frameSamples: 320,
+      outputSlots,
+    },
+    [input.port2, output.port2],
+  );
   assert.deepEqual(await ready, ["ready"]);
   return {
-    worker, output: output.port1, input: input.port1,
+    worker,
+    output: output.port1,
+    input: input.port1,
     send(offset, values) {
-      input.port1.postMessage({
-        type: "input", offset, samples: values.length, data: values.buffer, firstAtMs: 0, readyAtMs: 0,
-      }, [values.buffer]);
+      input.port1.postMessage(
+        {
+          type: "input",
+          offset,
+          samples: values.length,
+          data: values.buffer,
+          firstAtMs: 0,
+          readyAtMs: 0,
+        },
+        [values.buffer],
+      );
     },
-    stop() { input.port1.postMessage({ type: "stop" }); },
+    stop() {
+      input.port1.postMessage({ type: "stop" });
+    },
   };
 }
 
-test("The Worker sends little-endian PCM and drains exactly one tail", { timeout: 3000 }, async t => {
+test("The Worker sends little-endian PCM and drains exactly one tail", { timeout: 3000 }, async (t) => {
   const capture = await fixture(t);
   const events = [];
-  consumeCapture(capture.output, event => {
+  consumeCapture(capture.output, (event) => {
     events.push(event.type === "frame" ? { ...event, pcm: event.pcm.slice(0, event.samples * 2) } : event);
   });
   const ended = once(capture.worker, "message");
@@ -42,7 +61,10 @@ test("The Worker sends little-endian PCM and drains exactly one tail", { timeout
   capture.send(319, Float32Array.of(1, 0, 0.5));
   capture.stop();
   assert.deepEqual(await ended, ["drained"]);
-  assert.deepEqual(events.map(event => event.type), ["frame", "frame", "end"]);
+  assert.deepEqual(
+    events.map((event) => event.type),
+    ["frame", "frame", "end"],
+  );
   const [full, partial, end] = events;
   assert.deepEqual([full.sequence, full.sampleOffset, full.samples, full.partial], [0, 0, 320, false]);
   assert.deepEqual([partial.sequence, partial.sampleOffset, partial.samples, partial.partial], [1, 320, 2, true]);
@@ -51,7 +73,7 @@ test("The Worker sends little-endian PCM and drains exactly one tail", { timeout
   assert.equal(end.samples, 322);
 });
 
-test("A stalled sink receives a terminal error at the first unsent offset", { timeout: 3000 }, async t => {
+test("A stalled sink receives a terminal error at the first unsent offset", { timeout: 3000 }, async (t) => {
   const capture = await fixture(t, 1);
   const failed = once(capture.worker, "message");
   capture.send(0, new Float32Array(320));
@@ -59,18 +81,25 @@ test("A stalled sink receives a terminal error at the first unsent offset", { ti
   assert.deepEqual(await failed, [{ fault: "Ison output buffer exhausted" }]);
   const terminal = once(capture.worker, "message");
   const events = [];
-  consumeCapture(capture.output, event => { events.push(event); });
+  consumeCapture(capture.output, (event) => {
+    events.push(event);
+  });
   assert.deepEqual(await terminal, [{ error: "Ison output buffer exhausted" }]);
-  assert.deepEqual(events.map(event => event.type), ["frame", "error"]);
+  assert.deepEqual(
+    events.map((event) => event.type),
+    ["frame", "error"],
+  );
   assert.equal(events.at(-1).sampleOffset, 320);
 });
 
-test("The Worker preserves exact bytes and offsets for 30 minutes of samples", { timeout: 45000 }, async t => {
+test("The Worker preserves exact bytes and offsets for 30 minutes of samples", { timeout: 45000 }, async (t) => {
   const outputSlots = 4;
   const capture = await fixture(t, outputSlots, true);
-  const count = 30 * 60 * 16_000 / 320;
-  let sent = 0, received = 0, end;
-  consumeCapture(capture.output, event => {
+  const count = (30 * 60 * 16_000) / 320;
+  let sent = 0,
+    received = 0,
+    end;
+  consumeCapture(capture.output, (event) => {
     if (event.type === "end") end = event.samples;
     if (event.type !== "frame") return;
     assert.equal(event.sequence, received);
@@ -84,7 +113,7 @@ test("The Worker preserves exact bytes and offsets for 30 minutes of samples", {
   });
   const drained = new Promise((resolve, reject) => {
     capture.worker.on("error", reject);
-    capture.worker.on("message", message => {
+    capture.worker.on("message", (message) => {
       if (message === "recycled" && sent < count) send();
       if (message === "drained") resolve();
       if (message.fault || message.error) reject(new Error(message.fault ?? message.error));

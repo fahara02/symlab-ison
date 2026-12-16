@@ -1,0 +1,112 @@
+/**
+ * Lint for people: readability rules for library source, with a practical exception for the
+ * real-time AudioWorklet hot path if needed. Prettier handles layout.
+ */
+import js from "@eslint/js";
+import tseslint from "typescript-eslint";
+import jsdoc from "eslint-plugin-jsdoc";
+
+const readability = {
+  "max-lines-per-function": ["error", { max: 40, skipBlankLines: true, skipComments: true }],
+  "max-lines": ["error", { max: 500, skipBlankLines: true, skipComments: true }],
+  complexity: ["error", 8],
+  "max-depth": ["error", 3],
+  "max-params": ["error", 4],
+  "max-nested-callbacks": ["error", 3],
+  "no-nested-ternary": "error",
+  "no-else-return": ["error", { allowElseIf: false }],
+  "no-lonely-if": "error",
+  eqeqeq: "error",
+  "no-duplicate-imports": "error",
+  "prefer-const": "error",
+  "no-param-reassign": ["error", { props: false }],
+  "id-length": ["error", { min: 2, exceptions: ["a", "b", "x", "y", "_"], properties: "never" }],
+  curly: ["error", "multi-line"],
+};
+
+const typescript = {
+  "@typescript-eslint/no-explicit-any": "error",
+  "@typescript-eslint/no-non-null-assertion": "error",
+  "@typescript-eslint/explicit-module-boundary-types": "error",
+  "@typescript-eslint/consistent-type-imports": ["error", { fixStyle: "inline-type-imports" }],
+  "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
+  "@typescript-eslint/naming-convention": [
+    "error",
+    { selector: "typeLike", format: ["PascalCase"] },
+    { selector: "variable", format: ["camelCase", "UPPER_CASE", "PascalCase"] },
+    { selector: "function", format: ["camelCase"] },
+  ],
+};
+
+const documentation = {
+  "jsdoc/require-jsdoc": [
+    "error",
+    {
+      publicOnly: true,
+      require: { FunctionDeclaration: true, ClassDeclaration: true },
+      contexts: ["TSInterfaceDeclaration", "TSTypeAliasDeclaration"],
+      checkConstructors: false,
+      enableFixer: false,
+    },
+  ],
+  "jsdoc/no-multi-asterisks": "error",
+};
+
+const LAYERS = [
+  ["errors", "protocol", "deferred", "pcm"],
+  ["contracts", "frame-pool"],
+  ["resampler", "settings", "sink"],
+  ["resources"],
+  ["session", "worker-capture", "worklet"],
+  ["capture", "worker"],
+  ["index"],
+];
+
+function layer(file) {
+  const level = LAYERS.findIndex((group) => group.includes(file));
+  const above = LAYERS.slice(level + 1).flat();
+  const patterns = above.map((name) => ({
+    group: [`**/${name}.js`],
+    message: `src/${file}.ts may not import ${name}.ts: imports go downwards only (README, "Architecture").`,
+  }));
+  return {
+    files: [`src/${file}.ts`],
+    rules: { "no-restricted-imports": ["error", { patterns }] },
+  };
+}
+
+export default tseslint.config(
+  {
+    ignores: [
+      "**/node_modules/**",
+      "dist/**",
+      "output/**",
+      "example/**",
+      "integration/**",
+      "assets/**",
+      "test/**/*.mjs",
+      "test/**/*.js",
+      "test/browser/**",
+      "tools/**",
+    ],
+  },
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
+  {
+    files: ["src/**/*.ts"],
+    plugins: { jsdoc },
+    languageOptions: { parserOptions: { projectService: false } },
+    rules: { ...readability, ...typescript, ...documentation },
+  },
+  ...LAYERS.flat().map(layer),
+  {
+    files: ["test/**/*.ts"],
+    rules: {
+      "max-lines-per-function": "off",
+      "max-lines": "off",
+      "jsdoc/require-jsdoc": "off",
+      "@typescript-eslint/no-non-null-assertion": "off",
+      "@typescript-eslint/explicit-module-boundary-types": "off",
+    },
+  },
+);
