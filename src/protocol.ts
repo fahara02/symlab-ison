@@ -18,10 +18,26 @@ export const maxBufferMs = 5_000;
 export const defaultTimeoutMs = 5_000;
 /** Short grace for an external sink to receive a terminal fault event. */
 export const sinkFaultGraceMs = 250;
-/** Protocol version exchanged in worker/worklet setup messages. */
-export const protocolVersion = 1;
+/**
+ * Protocol version exchanged in worker/worklet setup messages. Raise it whenever a message changes shape, so that a
+ * worker or worklet left in a cache is refused at setup. 2: structured faults, context notices, `buffered`.
+ */
+export const protocolVersion = 2;
 
-/** One captured PCM16 frame delivered to a sink. */
+/** Audio context states reported to a sink. */
+export type ContextState = "running" | "suspended" | "interrupted";
+
+/** Structured failure shared by worker, sink and owner messages. */
+export interface Fault {
+  readonly code: string;
+  readonly message: string;
+  readonly sampleOffset: number;
+}
+
+/**
+ * One captured PCM16 frame delivered to a sink.
+ * Offsets count captured samples, so wall-clock time may pass between two neighbouring offsets while the context is paused.
+ */
 export interface PcmFrame {
   readonly type: "frame";
   readonly sequence: number;
@@ -32,14 +48,17 @@ export interface PcmFrame {
   readonly firstSampleAtMs: number;
   readonly captureReadyAtMs: number;
   readonly workerAtMs: number;
+  /** Frame buffers out of the pool when this frame was sent, this one included: 1 means the sink is keeping up. */
+  readonly buffered: number;
 }
 
 /** Events delivered to a capture sink. */
 export type CaptureEvent =
   | PcmFrame
   | { readonly type: "track"; readonly state: "muted" | "unmuted" | "ended" }
+  | { readonly type: "context"; readonly state: ContextState }
   | { readonly type: "end"; readonly samples: number }
-  | { readonly type: "error"; readonly message: string; readonly sampleOffset: number };
+  | { readonly type: "error"; readonly code: string; readonly message: string; readonly sampleOffset: number };
 
 /** Callback receiving capture events synchronously. */
 export type CaptureEventListener = (event: CaptureEvent) => void;
@@ -49,7 +68,7 @@ export type SinkReply =
   | { readonly type: "recycle"; readonly buffer: ArrayBuffer }
   | { readonly type: "drained" }
   | { readonly type: "failed" }
-  | { readonly type: "error"; readonly message: string };
+  | { readonly type: "error"; readonly code: string; readonly message: string; readonly sampleOffset: number };
 
 /** Messages sent from the worklet to the worker through the input port. */
 export type InputMessage =
@@ -63,7 +82,7 @@ export type InputMessage =
     }
   | { readonly type: "track"; readonly state: "muted" | "unmuted" | "ended" }
   | { readonly type: "stop" }
-  | { readonly type: "error"; readonly message: string };
+  | { readonly type: "error"; readonly code?: string; readonly message: string };
 
 /** Setup message sent from the main thread to the worker. */
 export interface WorkerSetup {
@@ -80,11 +99,21 @@ export interface WorkletSetup {
   readonly input: MessagePort;
   readonly inputSamples: number;
   readonly inputSlots: number;
+  readonly sampleRate?: number;
   readonly version?: number;
 }
 
 /** Messages sent from the worker back to the main thread. */
-export type WorkerToOwner = "loaded" | "ready" | "drained" | { readonly error: string } | { readonly fault: string };
+export type WorkerToOwner = "loaded" | "ready" | "drained" | { readonly error: Fault } | { readonly fault: Fault };
+
+/** Messages sent from the worklet back to the main thread. */
+export type WorkletToOwner = "ready" | { readonly error: Fault };
+
+/** Context state notice sent from the owner to the worker. */
+export interface OwnerContextMessage {
+  readonly type: "context";
+  readonly state: ContextState;
+}
 
 /** Tells an unknown value apart from a record. */
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -119,6 +148,17 @@ function isMessagePortLike(value: unknown): value is MessagePort {
   return hasFunction(value, "postMessage");
 }
 
+/** Validates a structured failure payload. */
+export function isFault(value: unknown): value is Fault {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.code === "string" &&
+    value.code.length > 0 &&
+    typeof value.message === "string" &&
+    isNonNegativeInteger(value.sampleOffset)
+  );
+}
+
 /** Validates the worker preparation message. */
 export function isPrepareMessage(value: unknown): boolean {
   return isRecord(value) && value.type === "prepare";
@@ -143,7 +183,8 @@ export function isWorkerSetup(value: unknown): value is WorkerSetup {
 }
 
 function hasWorkletSizes(value: Record<string, unknown>): boolean {
-  return isPositiveInteger(value.inputSamples) && isPositiveInteger(value.inputSlots);
+  if (!isPositiveInteger(value.inputSamples) || !isPositiveInteger(value.inputSlots)) return false;
+  return value.sampleRate === undefined || isPositiveNumber(value.sampleRate);
 }
 
 /** Validates the worklet setup message. */
@@ -158,10 +199,17 @@ function isTrackState(value: unknown): value is "muted" | "unmuted" | "ended" {
   return value === "muted" || value === "unmuted" || value === "ended";
 }
 
+/** Tells an audio context state apart from unknown values. */
+export function isContextState(value: unknown): value is ContextState {
+  return value === "running" || value === "suspended" || value === "interrupted";
+}
+
 function isInputControl(value: Record<string, unknown>): boolean {
   if (value.type === "track") return isTrackState(value.state);
   if (value.type === "stop") return true;
-  if (value.type === "error") return typeof value.message === "string";
+  if (value.type === "error") {
+    return typeof value.message === "string" && (value.code === undefined || typeof value.code === "string");
+  }
   return false;
 }
 
@@ -192,7 +240,7 @@ export function isInputMessage(value: unknown): value is InputMessage {
 export function isSinkReply(value: unknown): value is SinkReply {
   if (!isRecord(value)) return false;
   if (value.type === "recycle") return value.buffer instanceof ArrayBuffer;
-  if (value.type === "error") return typeof value.message === "string";
+  if (value.type === "error") return isFault(value);
   return value.type === "drained" || value.type === "failed";
 }
 
@@ -200,7 +248,8 @@ function isFrameIntegers(value: Record<string, unknown>): boolean {
   return (
     Number.isSafeInteger(value.sequence) &&
     Number.isSafeInteger(value.sampleOffset) &&
-    Number.isSafeInteger(value.samples)
+    Number.isSafeInteger(value.samples) &&
+    isNonNegativeInteger(value.buffered)
   );
 }
 
@@ -222,15 +271,27 @@ function isFrameEvent(value: Record<string, unknown>): boolean {
 export function isCaptureEvent(value: unknown): value is CaptureEvent {
   if (!isRecord(value)) return false;
   if (value.type === "track") return isTrackState(value.state);
+  if (value.type === "context") return isContextState(value.state);
   if (value.type === "end") return Number.isSafeInteger(value.samples);
-  if (value.type === "error") return typeof value.message === "string" && Number.isFinite(value.sampleOffset);
+  if (value.type === "error") return isFault(value);
   return value.type === "frame" && isFrameEvent(value);
+}
+
+/** Validates a context state notice arriving at the worker. */
+export function isOwnerContextMessage(value: unknown): value is OwnerContextMessage {
+  return isRecord(value) && value.type === "context" && isContextState(value.state);
 }
 
 /** Validates a message arriving from the worker. */
 export function isWorkerToOwner(value: unknown): value is WorkerToOwner {
   if (value === "loaded" || value === "ready" || value === "drained") return true;
   if (!isRecord(value)) return false;
-  if ("error" in value) return typeof value.error === "string";
-  return "fault" in value && typeof value.fault === "string";
+  if ("error" in value) return isFault(value.error);
+  return "fault" in value && isFault(value.fault);
+}
+
+/** Validates a message arriving from the worklet. */
+export function isWorkletToOwner(value: unknown): value is WorkletToOwner {
+  if (value === "ready") return true;
+  return isRecord(value) && "error" in value && isFault(value.error);
 }

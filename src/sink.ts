@@ -1,6 +1,11 @@
 /** Sink helper that consumes capture events and recycles frame buffers. */
-import { isCaptureEvent, isRecord, type CaptureEvent, type CaptureEventListener } from "./protocol.js";
-import { IsonError } from "./errors.js";
+import { isIsonError, IsonError } from "./errors.js";
+import { isCaptureEvent, isRecord, type CaptureEvent, type CaptureEventListener, type Fault } from "./protocol.js";
+
+interface SinkState {
+  offset: number;
+  readonly onFailure?: (error: unknown) => void;
+}
 
 function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
   return (typeof value === "object" || typeof value === "function") && value !== null && "then" in value;
@@ -24,25 +29,55 @@ function recycle(port: MessagePort, event: CaptureEvent): void {
   }
 }
 
+function faultFrom(error: unknown, offset: number): Fault {
+  if (isIsonError(error)) {
+    return { code: error.code, message: error.message, sampleOffset: error.sampleOffset ?? offset };
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return { code: "SINK_FAILED", message, sampleOffset: offset };
+}
+
+function notifyFailure(state: SinkState, error: unknown): void {
+  try {
+    state.onFailure?.(error);
+  } catch {
+    return;
+  }
+}
+
 /** Reads frame bytes synchronously. Copy the valid prefix when retaining them. */
-export function consumeCapture(port: MessagePort, onEvent: CaptureEventListener): () => void {
+export function consumeCapture(
+  port: MessagePort,
+  onEvent: CaptureEventListener,
+  onFailure?: (error: unknown) => void,
+): () => void {
   if (!isRecord(port) || typeof port.postMessage !== "function") {
     throw new IsonError("INVALID_OPTIONS", "Ison consumeCapture requires a MessagePort", { stage: "sink" });
   }
   if (typeof onEvent !== "function") {
     throw new IsonError("INVALID_OPTIONS", "Ison consumeCapture requires an onEvent function", { stage: "sink" });
   }
+  if (onFailure !== undefined && typeof onFailure !== "function") {
+    throw new IsonError("INVALID_OPTIONS", "Ison consumeCapture requires an onFailure function", { stage: "sink" });
+  }
+  const state: SinkState = { offset: 0, onFailure };
   port.onmessage = ({ data }: MessageEvent<unknown>) => {
-    handleMessage(port, onEvent, data);
+    handleMessage(port, onEvent, data, state);
   };
   return () => port.close();
 }
 
-function handleMessage(port: MessagePort, onEvent: CaptureEventListener, data: unknown): void {
+function handleMessage(port: MessagePort, onEvent: CaptureEventListener, data: unknown, state: SinkState): void {
   if (!isCaptureEvent(data)) {
-    sendReply(port, { type: "error", message: "Ison received a malformed capture event" });
+    sendReply(port, {
+      type: "error",
+      code: "PROTOCOL",
+      message: "Ison received a malformed capture event",
+      sampleOffset: state.offset,
+    });
     return;
   }
+  if (data.type === "frame" || data.type === "error") state.offset = data.sampleOffset;
   try {
     const result: unknown = onEvent(data);
     if (isPromiseLike(result)) {
@@ -51,7 +86,8 @@ function handleMessage(port: MessagePort, onEvent: CaptureEventListener, data: u
     }
     if (data.type === "end") sendReply(port, { type: "drained" });
   } catch (error) {
-    sendReply(port, { type: "error", message: error instanceof Error ? error.message : String(error) });
+    notifyFailure(state, error);
+    sendReply(port, { type: "error", ...faultFrom(error, state.offset) });
   } finally {
     if (data.type === "error") sendReply(port, { type: "failed" });
     recycle(port, data);

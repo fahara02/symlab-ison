@@ -73,18 +73,25 @@ A prepared capture starts once. To record again, prepare again. If you do not ne
 > `event.pcm` is only yours until `onEvent` returns. Then Ison reuses it. Copy what you keep, as `slice` does above, and
 > do not make `onEvent` async: that ends the capture.
 
-Not using Vite? Serve `dist/worker.js` and `dist/worklet.js` from your own origin and pass their URLs.
+Not using Vite? Serve the whole `dist/` folder from your own origin and pass the URLs of `worker.js` and `worklet.js`;
+they import their neighbours. Put the version in the path, so an update never meets an old copy.
 
 ## What you receive
 
-| Event   | Carries                                                 | Means                                                             |
-| ------- | ------------------------------------------------------- | ----------------------------------------------------------------- |
-| `frame` | `pcm`, `samples`, `sampleOffset`, `sequence`, `partial` | 320 samples of little-endian PCM16. Offsets never skip or repeat. |
-| `track` | `state`: `muted`, `unmuted` or `ended`                  | The browser or the user did something to the microphone.          |
-| `end`   | `samples`                                               | You called `stop()` and this is the total.                        |
-| `error` | `message`, `sampleOffset`                               | The capture is over. `sampleOffset` is the first sample you lack. |
+| Event     | Carries                                                 | Means                                                             |
+| --------- | ------------------------------------------------------- | ----------------------------------------------------------------- |
+| `frame`   | `pcm`, `samples`, `sampleOffset`, `sequence`, `partial` | 320 samples of little-endian PCM16. Offsets never skip or repeat. |
+| `track`   | `state`: `muted`, `unmuted` or `ended`                  | The browser or the user did something to the microphone.          |
+| `context` | `state`: `suspended`, `interrupted` or `running`        | The system paused the audio, or it came back.                     |
+| `end`     | `samples`                                               | You called `stop()` and this is the total.                        |
+| `error`   | `code`, `message`, `sampleOffset`                       | The capture is over. `sampleOffset` is the first sample you lack. |
 
-Frames also carry `firstSampleAtMs`, `captureReadyAtMs` and `workerAtMs`, for measuring latency.
+Frames also carry `firstSampleAtMs`, `captureReadyAtMs` and `workerAtMs`, for measuring latency, and `buffered`: how many
+frame buffers are out, this one included. When it climbs towards `bufferMs / frameMs`, your code is falling behind:
+shed some work before the capture ends.
+
+Offsets count samples, not time. If the system pauses the audio, the offsets carry on where they stopped, and the
+`context` events tell you there was a gap.
 
 ## How it stays steady
 
@@ -119,7 +126,9 @@ Sending frames from the worker that owns your socket? Pass `sink` and the page's
 ## When something breaks
 
 Every rejection is an `IsonError` with a `code` you can switch on, such as `INVALID_TRACK`, `WORKLET_UNAVAILABLE` (the
-page is not served over HTTPS), `START_TIMEOUT` or `BUFFER_EXHAUSTED`. Failures before you stop reach `capture.done`.
+page is not served over HTTPS), `START_TIMEOUT` or `BUFFER_EXHAUSTED`. Failures before you stop reach `capture.done`,
+with the `sampleOffset` where the sound ends. If your own `onEvent` threw, the code is `SINK_FAILED` and `cause` is your
+error.
 
 Ison cleans up its own audio context, worker and ports each time, once. It never stops your track, so a capture that
 fails during a call does not hang up the call.
@@ -140,11 +149,10 @@ fails during a call does not hang up the call.
 
 ## What it will not do
 
-- **Notice that the audio was suspended.** If the system pauses the audio context (a phone call on iOS, for example),
-  frames just stop: no event, no error. Watch for a silence of your own choosing until this is fixed.
-- **Tell you which mistake your callback made.** If `onEvent` throws, the code is `CAPTURE_FAILED` with your message,
-  and the original error is lost.
-- **Resample like a mastering studio.** From 48 kHz it is flat to 6 kHz and 4 dB down at 7 kHz. Speech is fine.
+- **Keep recording through a phone call.** When the system takes the audio away, Ison tells you, and asks once to have it
+  back. The sound in between is gone.
+- **Resample like a mastering studio.** From 48 kHz it is flat to 7 kHz, 2 dB down at 7.5 kHz, and more than 70 dB down
+  by 9 kHz. That suits speech, not music.
 - **Detect speech, transcribe, remove noise or write files.** It ends at the bytes.
 
 ## From microphone to transcript
@@ -159,19 +167,19 @@ Node 24.14 on Windows, one run of `npm run bench`. Processing only: no browser a
 
 | Work                              | Speed                                 |
 | --------------------------------- | ------------------------------------- |
-| Resampling 48 kHz to 16 kHz       | 127 times faster than the sound plays |
-| Turning a sample into PCM16       | 18 ns                                 |
-| Checking one message of each kind | 61 ns                                 |
-| Taking and returning a buffer     | 137 ns                                |
+| Resampling 48 kHz to 16 kHz       | 220 times faster than the sound plays |
+| Checking one message of each kind | 62 ns                                 |
+| Taking and returning a buffer     | 192 ns                                |
 
 ## Good to know
 
 - ES modules only, with types. Needs `AudioWorklet`, which browsers allow only on HTTPS and on `localhost`.
 - Start from a click or a key press; browsers keep audio off until then.
+- Versions follow Semantic Versioning; [CHANGELOG.md](./CHANGELOG.md) says what changed.
 - The source is sixteen small files in [`src/`](src). Follow a sound through [`worklet.ts`](src/worklet.ts),
   [`worker-capture.ts`](src/worker-capture.ts) and [`session.ts`](src/session.ts).
 
 To work on it: `npm install`, then `npm run check` for everything CI runs. `npm run lab:build` puts the lab in `site/`,
-ready to serve.
+ready to serve. See [CONTRIBUTING.md](./CONTRIBUTING.md), and [SECURITY.md](./SECURITY.md) to report a vulnerability.
 
 Part of [Symlab](https://github.com/fahara02/Symlab). MIT © fahara02, see [LICENSE](./LICENSE).

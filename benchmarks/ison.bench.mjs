@@ -88,6 +88,7 @@ const results = [];
     firstSampleAtMs: 0,
     captureReadyAtMs: 0,
     workerAtMs: 0,
+    buffered: 1,
   };
   const input = {
     type: "input",

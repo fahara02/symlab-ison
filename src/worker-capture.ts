@@ -1,12 +1,15 @@
 /** The worker-side capture engine: input framing, resampling, output buffering and drain protocol. */
-import { IsonError } from "./errors.js";
+import { isIsonError, isIsonErrorCode, IsonError } from "./errors.js";
 import { FramePool } from "./frame-pool.js";
 import { pcm16 } from "./pcm.js";
 import {
   isInputMessage,
   isSinkReply,
+  protocolVersion,
   sampleRate,
   type CaptureEvent,
+  type ContextState,
+  type Fault,
   type InputMessage,
   type SinkReply,
   type WorkerSetup,
@@ -28,6 +31,7 @@ export class WorkerCapture {
   private readonly owner: WorkerOwner;
   private readonly pool: FramePool;
   private readonly resampler: StreamingResampler | undefined;
+  private readonly contextEnabled: boolean;
   private frame: DataView<ArrayBuffer> | undefined;
   private offset = 0;
   private received = 0;
@@ -38,7 +42,7 @@ export class WorkerCapture {
   private captureReadyAtMs = 0;
   private inputOffset = 0;
   private inputFirstAtMs = 0;
-  private failure: string | undefined;
+  private failure: Fault | undefined;
 
   constructor(setup: WorkerSetup, owner: WorkerOwner) {
     this.input = setup.input;
@@ -48,8 +52,15 @@ export class WorkerCapture {
     this.owner = owner;
     this.pool = new FramePool(setup.frameSamples, setup.outputSlots);
     this.resampler = setup.inputRate === sampleRate ? undefined : new StreamingResampler(setup.inputRate);
+    this.contextEnabled = setup.version === protocolVersion;
     setup.input.onmessage = ({ data }: MessageEvent<unknown>) => this.handleInput(data);
     setup.output.onmessage = ({ data }: MessageEvent<unknown>) => this.handleSink(data);
+  }
+
+  /** Forwards an audio context state notice when the worker protocol version matches. */
+  sendContext(state: ContextState): void {
+    if (!this.contextEnabled || this.status === "done") return;
+    this.output.postMessage({ type: "context", state } satisfies CaptureEvent);
   }
 
   private handleInput(data: unknown): void {
@@ -58,15 +69,20 @@ export class WorkerCapture {
       if (!isInputMessage(data)) throw new IsonError("PROTOCOL", "Ison invalid input message", { stage: "worker" });
       this.dispatchInput(data);
     } catch (error) {
-      this.fail(error instanceof Error ? error.message : String(error));
+      this.fail(error);
     }
   }
 
   private dispatchInput(data: InputMessage): void {
     if (data.type === "input") this.acceptInput(data);
     else if (data.type === "track") this.output.postMessage(data);
-    else if (data.type === "error") this.fail(data.message);
+    else if (data.type === "error") this.failInputError(data);
     else this.stopCapture();
+  }
+
+  private failInputError(data: Extract<InputMessage, { type: "error" }>): void {
+    const code = isIsonErrorCode(data.code) ? data.code : "CAPTURE_FAILED";
+    this.fail(new IsonError(code, data.message, { stage: "worklet" }));
   }
 
   private acceptInput(data: Extract<InputMessage, { type: "input" }>): void {
@@ -89,18 +105,24 @@ export class WorkerCapture {
   }
 
   private handleSink(data: unknown): void {
-    if (!isSinkReply(data)) {
-      this.fail("Ison invalid sink reply");
-      return;
+    try {
+      if (!isSinkReply(data)) throw new IsonError("PROTOCOL", "Ison invalid sink reply", { stage: "worker" });
+      this.applySinkReply(data);
+      if (data.type === "recycle" && this.status !== "done") this.pool.release(data.buffer);
+    } catch (error) {
+      this.fail(error);
     }
-    this.applySinkReply(data);
-    if (data.type === "recycle" && this.status === "running") this.pool.release(data.buffer);
   }
 
   private applySinkReply(data: SinkReply): void {
-    if (data.type === "error") this.fail(data.message);
+    if (data.type === "error") this.failSinkError(data);
     else if (data.type === "failed" && this.failure) this.owner.postMessage({ error: this.failure });
     else if (data.type === "drained" && this.status === "ending") this.finishDrain();
+  }
+
+  private failSinkError(data: Extract<SinkReply, { type: "error" }>): void {
+    const code = isIsonErrorCode(data.code) ? data.code : "CAPTURE_FAILED";
+    this.fail(new IsonError(code, data.message, { stage: "sink", sampleOffset: data.sampleOffset }));
   }
 
   private finishDrain(): void {
@@ -108,12 +130,25 @@ export class WorkerCapture {
     this.owner.postMessage("drained");
   }
 
-  private fail(message: string): void {
+  private fail(error: unknown): void {
     if (this.status === "done") return;
+    const fault = this.faultFrom(error);
     this.status = "done";
-    this.failure = message;
-    this.output.postMessage({ type: "error", message, sampleOffset: this.offset } satisfies CaptureEvent);
-    this.owner.postMessage({ fault: message });
+    this.failure = fault;
+    this.output.postMessage({ type: "error", ...fault } satisfies CaptureEvent);
+    this.owner.postMessage({ fault });
+  }
+
+  private faultFrom(error: unknown): Fault {
+    if (isIsonError(error)) {
+      return {
+        code: error.code,
+        message: error.message,
+        sampleOffset: error.sampleOffset ?? this.offset,
+      };
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    return { code: "CAPTURE_FAILED", message, sampleOffset: this.offset };
   }
 
   private sendFrame(): void {
@@ -130,6 +165,7 @@ export class WorkerCapture {
         firstSampleAtMs: this.firstSampleAtMs,
         captureReadyAtMs: this.captureReadyAtMs,
         workerAtMs: performance.timeOrigin + performance.now(),
+        buffered: this.pool.inUse,
       } satisfies CaptureEvent,
       [pcm],
     );

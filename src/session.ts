@@ -1,12 +1,16 @@
 /** One capture session: validation, source fallback, handshake, lifecycle and cleanup. */
 import type { CaptureOptions, CaptureSession } from "./contracts.js";
 import { deferred, type Deferred } from "./deferred.js";
-import { codeFromMessage, IsonError, toIsonError } from "./errors.js";
+import { isIsonErrorCode, IsonError, toIsonError } from "./errors.js";
 import {
+  isWorkletToOwner,
   isWorkerToOwner,
   protocolVersion,
   sampleRate,
   sinkFaultGraceMs,
+  type ContextState,
+  type Fault,
+  type OwnerContextMessage,
   type WorkletSetup,
   type WorkerSetup,
 } from "./protocol.js";
@@ -80,8 +84,12 @@ class CaptureRuntime {
   private readonly workletReady: Deferred = deferred();
   private tap: AudioWorkletNode | undefined;
   private releaseSink: (() => void) | undefined;
+  private removeContextListener: (() => void) | undefined;
   private shutdownTimer: ReturnType<typeof setTimeout> | undefined;
   private startupTimer: ReturnType<typeof setTimeout> | undefined;
+  private sinkCause: unknown;
+  private contextPaused = false;
+  private lastContextState: ContextState | undefined;
   private stopping = false;
   private settled = false;
   private startupError: Error | undefined;
@@ -91,6 +99,7 @@ class CaptureRuntime {
     this.sendTrack("ended");
     void this.stop().catch(() => undefined);
   };
+  private readonly onContextStateChange = (): void => this.handleContextState();
 
   constructor(input: RuntimeInput) {
     this.track = input.track;
@@ -112,6 +121,7 @@ class CaptureRuntime {
       ]);
       if (this.startupError) throw this.startupError;
       this.ensureTrackLive();
+      this.listenContext();
       this.attachTrack();
       return {
         contextRate: this.resources.context.sampleRate,
@@ -152,7 +162,15 @@ class CaptureRuntime {
     const sinkPort = this.sinkPort();
     this.wireWorker();
     tap.port.onmessage = ({ data }: MessageEvent<unknown>) => {
-      if (data === "ready") this.workletReady.resolve();
+      if (data === "ready") {
+        this.workletReady.resolve();
+        return;
+      }
+      if (isWorkletToOwner(data) && data !== "ready") {
+        this.settle(this.errorFromFault(data.error, "worklet"));
+        return;
+      }
+      this.settle(new IsonError("PROTOCOL", "Ison received a malformed worklet message", { stage: "worklet" }));
     };
     this.sendSetup(graph, tap, input, sinkPort);
   }
@@ -161,7 +179,9 @@ class CaptureRuntime {
     const output = this.options.sink ?? new MessageChannel();
     const port = "port1" in output ? output.port1 : output;
     if (this.options.onEvent && "port2" in output) {
-      this.releaseSink = consumeCapture(output.port2, this.options.onEvent);
+      this.releaseSink = consumeCapture(output.port2, this.options.onEvent, (error) => {
+        if (this.sinkCause === undefined) this.sinkCause = error;
+      });
     }
     return port;
   }
@@ -187,21 +207,23 @@ class CaptureRuntime {
     }
     if (data === "loaded") return;
     if ("error" in data) {
-      this.settle(new IsonError(codeFromMessage(data.error), data.error, { stage: "worker" }));
+      this.settle(this.errorFromFault(data.error, "worker"));
       return;
     }
     this.handleFault(data.fault);
   }
 
-  private handleFault(fault: string): void {
+  private errorFromFault(fault: Fault, stage: string): IsonError {
+    const code = isIsonErrorCode(fault.code) ? fault.code : "CAPTURE_FAILED";
+    return new IsonError(code, fault.message, { stage, sampleOffset: fault.sampleOffset, cause: this.sinkCause });
+  }
+
+  private handleFault(fault: Fault): void {
     clearTimeout(this.shutdownTimer);
     // The terminal error event is already queued to the sink. An external sink
     // owes no reply, so settle after a short bounded grace that lets the event dispatch.
     const grace = this.options.sink ? Math.min(this.settings.timeoutMs, sinkFaultGraceMs) : this.settings.timeoutMs;
-    this.shutdownTimer = setTimeout(
-      () => this.settle(new IsonError(codeFromMessage(fault), fault, { stage: "worker" })),
-      grace,
-    );
+    this.shutdownTimer = setTimeout(() => this.settle(this.errorFromFault(fault, "worker")), grace);
   }
 
   private sendSetup(graph: AudioContext, tap: AudioWorkletNode, input: MessageChannel, sinkPort: MessagePort): void {
@@ -221,9 +243,73 @@ class CaptureRuntime {
     );
     const inputSlots = Math.ceil((this.settings.bufferMs * graph.sampleRate) / (1000 * inputSamples)) + 1;
     tap.port.postMessage(
-      { input: input.port1, inputSamples, inputSlots, version: protocolVersion } satisfies WorkletSetup,
+      {
+        input: input.port1,
+        inputSamples,
+        inputSlots,
+        sampleRate: graph.sampleRate,
+        version: protocolVersion,
+      } satisfies WorkletSetup,
       [input.port1],
     );
+  }
+
+  private listenContext(): void {
+    const context = this.resources.context;
+    if (typeof context.addEventListener === "function") {
+      context.addEventListener("statechange", this.onContextStateChange);
+      this.removeContextListener = () => context.removeEventListener("statechange", this.onContextStateChange);
+      return;
+    }
+    const target = context as AudioContext & { onstatechange: ((event: Event) => void) | null };
+    const previous = target.onstatechange;
+    target.onstatechange = this.onContextStateChange;
+    this.removeContextListener = () => {
+      target.onstatechange = previous;
+    };
+  }
+
+  private handleContextState(): void {
+    let state: unknown;
+    try {
+      state = this.resources.context.state;
+    } catch {
+      return;
+    }
+    if (state === "suspended" || state === "interrupted") {
+      this.markContextPaused(state);
+      return;
+    }
+    if (state === "running") this.markContextRunning();
+  }
+
+  private markContextPaused(state: ContextState): void {
+    const wasPaused = this.contextPaused;
+    this.contextPaused = true;
+    if (!wasPaused || state !== this.lastContextState) this.postContext(state);
+    this.lastContextState = state;
+    if (wasPaused) return;
+    try {
+      void Promise.resolve(this.resources.context.resume())
+        .then(() => {
+          if (this.resources.context.state === "running") this.markContextRunning();
+        })
+        .catch(() => undefined);
+    } catch {
+      return;
+    }
+  }
+
+  private markContextRunning(): void {
+    if (!this.contextPaused) return;
+    this.contextPaused = false;
+    this.lastContextState = "running";
+    this.postContext("running");
+  }
+
+  private postContext(state: ContextState): void {
+    if (this.settled) return;
+    this.resources.worker.postMessage({ type: "context", state } satisfies OwnerContextMessage);
   }
 
   private ensureTrackLive(): void {
@@ -282,6 +368,7 @@ class CaptureRuntime {
       () => this.track.removeEventListener("mute", this.onMute),
       () => this.track.removeEventListener("unmute", this.onUnmute),
       () => this.track.removeEventListener("ended", this.onEnded),
+      () => this.removeContextListener?.(),
       () => this.source.disconnect(),
       () => this.tap?.disconnect(),
       () => this.tap?.port.close(),
