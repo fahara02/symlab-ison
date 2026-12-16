@@ -1,48 +1,169 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ison capture pipeline — local + cloud ASR benchmark</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; line-height: 1.45; }
-  h1 { font-size: 1.4rem; }
-  fieldset { border: 1px solid #8884; border-radius: 8px; margin-bottom: 1rem; }
-  button { font-size: 1rem; padding: .5rem 1.2rem; margin-right: .5rem; }
-  table { border-collapse: collapse; width: 100%; margin-top: .5rem; }
-  th, td { border: 1px solid #8884; padding: .35rem .6rem; text-align: left; font-size: .9rem; }
-  code, .mono { font-family: ui-monospace, monospace; font-size: .85rem; }
-  #status { font-weight: 600; }
-  .transcript { white-space: pre-wrap; background: #8881; padding: .5rem; border-radius: 6px; margin-top: .3rem; }
-  .muted { opacity: .7; font-size: .85rem; }
-</style>
-</head>
-<body>
-<h1>Ison native-rate capture → local processing pipeline</h1>
-<p class="muted">
-  Capture: <code>prepareCapture()</code> on page load, 16 kHz native graph (device-rate fallback), 20 ms PCM16 frames over WebSocket.
-  Processing: faster-whisper locally; cloud providers only when the server runs with <code>--cloud</code>.
-</p>
-<fieldset>
-  <legend>Session</legend>
-  <p>Preparation: <span id="prep" class="mono">loading…</span></p>
-  <p>
-    <label>Reference script (optional, for WER):
-      <select id="reference"><option value="">— none —</option></select>
-    </label>
-  </p>
-  <p>
-    <button id="start" disabled>Start capture</button>
-    <button id="stop" disabled>Stop &amp; transcribe</button>
-    <span id="status">idle</span>
-  </p>
-  <p class="mono" id="live"></p>
-</fieldset>
-<fieldset>
-  <legend>Results</legend>
-  <div id="results"><p class="muted">No run yet.</p></div>
-</fieldset>
-<script type="module" src="./capture.js"></script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Read this aloud: Ison capture to transcript</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --sleeve: #f26a42;
+        --label: #b9e4ec;
+        --ink: #16100f;
+        --mono: ui-monospace, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--label);
+        color: var(--ink);
+        font: 18px/1.5 "Helvetica Neue", Arial, sans-serif;
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(320px, 5fr) minmax(0, 7fr);
+        min-height: 100vh;
+      }
+      section {
+        min-width: 0;
+        padding: clamp(24px, 5vw, 72px);
+      }
+      .booth {
+        background: var(--sleeve);
+      }
+      h1 {
+        margin: 0 0 18px;
+        font-size: clamp(44px, 5.4vw, 80px);
+        font-weight: 800;
+        letter-spacing: -0.04em;
+        line-height: 0.92;
+      }
+      h2 {
+        margin: 0 0 12px;
+        font-size: 30px;
+        letter-spacing: -0.02em;
+      }
+      p {
+        max-width: 56ch;
+        margin: 0 0 16px;
+      }
+      label {
+        display: grid;
+        gap: 6px;
+        margin-bottom: 20px;
+        font-weight: 700;
+      }
+      select {
+        width: 100%;
+        min-height: 46px;
+        padding: 8px 12px;
+        border: 2px solid var(--ink);
+        border-radius: 8px;
+        background: #fff;
+        color: inherit;
+        font: inherit;
+        font-weight: 400;
+      }
+      button {
+        min-height: 52px;
+        margin: 0 8px 12px 0;
+        padding: 12px 26px;
+        border: 2px solid var(--ink);
+        border-radius: 99px;
+        background: transparent;
+        color: var(--ink);
+        font-size: 18px;
+        font-weight: 700;
+        font-family: inherit;
+        cursor: pointer;
+      }
+      button:not(:disabled):hover {
+        background: #fff;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      :focus-visible {
+        outline: 3px solid var(--ink);
+        outline-offset: 3px;
+      }
+      #status {
+        font-weight: 700;
+      }
+      .mono,
+      code {
+        font-family: var(--mono);
+        font-size: 0.85em;
+      }
+      table {
+        width: 100%;
+        margin: 8px 0 20px;
+        border-collapse: collapse;
+        font-variant-numeric: tabular-nums;
+      }
+      th,
+      td {
+        padding: 10px 12px 10px 0;
+        border-bottom: 1px solid var(--ink);
+        text-align: left;
+        vertical-align: top;
+      }
+      #results {
+        overflow-x: auto;
+      }
+      .transcript {
+        font-size: 22px;
+        line-height: 1.5;
+        white-space: pre-wrap;
+      }
+      .muted {
+        font-size: 16px;
+      }
+      @media (max-width: 860px) {
+        main {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="booth">
+        <h1>Read this aloud</h1>
+        <p>
+          Ison records you as 16 kHz PCM and sends each 20 ms frame to the server on this computer. A speech model there
+          writes down what it heard, and you see how many words it got wrong.
+        </p>
+        <label
+          >A script to read and score against
+          <select id="reference">
+            <option value="">No script: just transcribe me</option>
+          </select>
+        </label>
+        <button id="start" disabled>Start recording</button>
+        <button id="stop" disabled>Stop and transcribe</button>
+        <p role="status"><span id="status">Idle.</span></p>
+        <p class="mono" id="live"></p>
+        <p class="muted">Recorder: <span id="prep">loading…</span></p>
+      </section>
+      <section>
+        <h2>What it heard</h2>
+        <div id="results">
+          <p>Nothing yet. Press Start recording and say something.</p>
+          <p class="muted">
+            WER and CER are the share of words and letters that differ from the script. RTF is processing time divided by
+            recording time: below 1 is faster than you speak.
+          </p>
+        </div>
+        <p class="muted">
+          Your voice stays on this computer, unless the server was started with <code>--cloud</code>. Then it also goes to
+          the speech services you set up.
+        </p>
+      </section>
+    </main>
+    <script type="module" src="./capture.js"></script>
+  </body>
 </html>

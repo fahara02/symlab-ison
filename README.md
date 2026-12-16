@@ -1,169 +1,177 @@
 <p align="center">
-  <img src="assets/logo.png" alt="Symlab Ison" width="240" />
+  <img src="assets/logo.png" alt="Symlab Ison" width="200" />
 </p>
 
 <h1 align="center">Symlab Ison</h1>
 
-<p align="center">
-  <strong>Low-latency browser PCM capture for speech streams.</strong>
-</p>
+<p align="center"><strong>The microphone, as 16 kHz PCM, with every sample accounted for.</strong></p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@fhr-den/symlab-ison"><img src="https://img.shields.io/npm/v/@fhr-den/symlab-ison?style=for-the-badge&color=0bb5e0" alt="npm version" /></a>
-  <a href="https://fahara02.github.io/symlab-ison/"><img src="https://img.shields.io/badge/lab-live-0f2f56?style=for-the-badge&logo=githubpages&logoColor=white" alt="Live Ison lab" /></a>
-  <img src="https://img.shields.io/badge/audio-16%20kHz%20PCM16-0f2f56?style=for-the-badge" alt="16 kHz PCM16" />
-  <img src="https://img.shields.io/badge/runtime%20dependencies-0-0bb5e0?style=for-the-badge" alt="Zero runtime dependencies" />
-  <img src="https://img.shields.io/badge/node-%E2%89%A522-0f2f56?style=for-the-badge&logo=node.js&logoColor=white" alt="Node 22+" />
-  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript" />
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-0f2f56?style=for-the-badge" alt="MIT license" /></a>
+  <a href="https://www.npmjs.com/package/@fhr-den/symlab-ison"><img src="https://img.shields.io/npm/v/@fhr-den/symlab-ison?color=f26a42" alt="npm version" /></a>
+  <a href="https://fahara02.github.io/symlab-ison/"><img src="https://img.shields.io/badge/lab-Cut%20a%20Record-f26a42" alt="Live lab: Cut a Record" /></a>
+  <img src="https://img.shields.io/badge/runtime%20dependencies-0-16100f" alt="No runtime dependencies" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-16100f" alt="MIT license" /></a>
 </p>
 
-> **Hear the pipeline, frame by frame.** Ison captures a caller-owned browser audio track as 16 kHz mono signed
-> 16-bit little-endian PCM. The AudioWorklet sends pooled buffers directly to a dedicated Worker for PCM framing and,
-> when needed, stateful resampling. Capture uses 20 ms frames by default. Set `frameMs: 10` to compare finer frames.
+Speech recognisers want raw 16 kHz, 16-bit, mono sound in small steady pieces. Browsers offer compressed files from
+`MediaRecorder`, or floating-point samples on a real-time thread where one slow line of code makes a click.
 
-## 🎧 See it live
+Ison is the part in between. Give it an audio track; it gives you a 20 ms frame of PCM, fifty times a second, each
+stamped with the sample it starts at. The work happens on the audio thread and in a worker, so a busy page does not
+break the recording. And if sound is ever lost, Ison stops and tells you the exact sample where.
+
+## Cut a Record
 
 <a href="https://fahara02.github.io/symlab-ison/">
-  <img src="assets/lab-preview.jpg" alt="Ison Lab — live 16 kHz PCM capture pipeline with waveform, frames and guarantees" width="100%" />
+  <img src="assets/lab-preview.jpg" alt="Cut a Record: a black disc on an orange page, its groove drawn from captured audio frames" width="100%" />
 </a>
 
-<p align="center"><sub><strong><a href="https://fahara02.github.io/symlab-ison/">Open the Ison Lab ↗</a></strong> — runs the real AudioWorklet + Worker pipeline. No microphone permission needed: press <em>Start test tone</em> and watch every frame arrive.</sub></p>
+**[Open the lab](https://fahara02.github.io/symlab-ison/)** and cut a record from a house band or your own voice. At
+33⅓ turns a minute, one turn lasts 1.8 seconds, which is 90 frames: each frame is exactly 4° of groove. Then:
 
-### At a glance
+- **Freeze the page for a tenth of a second** while it cuts. The groove does not skip a sample.
+- **Freeze it for a whole second.** The buffer runs out, and the disc is scratched at the sample Ison reports.
+- **Click the groove** to read the bytes of the frame under your finger.
+- **Play it back.** You hear the bytes your code would have sent.
 
-- 🎯 **Native 16 kHz first.** No resampling on the hot path when the browser accepts the preferred graph; device-rate fallback is visible, not silent.
-- 🧵 **Off the main thread.** AudioWorklet captures 128-sample quanta, a dedicated Worker frames PCM16 and resamples when needed.
-- ♻️ **Pooled buffers.** Output buffers are recycled through the sink port; copy the valid prefix if you keep bytes past the callback.
-- 🛑 **Stop drains.** The final partial frame is delivered before the single `end` event, with exact sample offsets.
-- 🔒 **Clear ownership.** The caller owns the track; Ison owns its graph, nodes, ports and buffers.
-
-## Quick start
-
-### 1. Install
+## Use it
 
 ```sh
 npm install @fhr-den/symlab-ison
 ```
 
-### 2. Capture and stop a track
-
 ```ts
-import { startCapture } from "@fhr-den/symlab-ison";
-import workerUrl from "@fhr-den/symlab-ison/worker.js?worker&url";
+import { prepareCapture } from "@fhr-den/symlab-ison";
+import workerUrl from "@fhr-den/symlab-ison/worker.js?worker&url"; // Vite syntax
 import workletUrl from "@fhr-den/symlab-ison/worklet.js?url";
 
-const capture = await startCapture(track, {
-  workerUrl,
-  workletUrl,
-  onEvent(event) {
-    if (event.type === "frame") {
-      const bytes = new Uint8Array(event.pcm, 0, event.samples * 2);
-      handleFrame(bytes, event.sampleOffset);
-    }
-  },
-});
+// When the page opens. Loads the code; does not touch the microphone.
+const prepared = prepareCapture({ workerUrl, workletUrl });
 
-await capture.stop();
+recordButton.onclick = async () => {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const [track] = stream.getAudioTracks();
+
+  const capture = await prepared.start(track, {
+    onEvent(event) {
+      if (event.type === "frame") socket.send(event.pcm.slice(0, event.samples * 2));
+    },
+  });
+  capture.done.catch((error) => showProblem(error.code));
+
+  stopButton.onclick = async () => {
+    await capture.stop(); // the last, short frame arrives before this resolves
+    track.stop(); // the track is yours, so you stop it
+  };
+};
 ```
 
+A prepared capture starts once. To record again, prepare again. If you do not need the head start,
+`startCapture(track, options)` does both steps.
+
 > [!IMPORTANT]
-> Start capture from the application's user gesture. The example uses Vite asset imports. Configure the bundler to
-> emit a same-origin worklet file for a strict content security policy. As an alternative, host the package's `dist`
-> files together and pass their URLs.
+> `event.pcm` is only yours until `onEvent` returns. Then Ison reuses it. Copy what you keep, as `slice` does above, and
+> do not make `onEvent` async: that ends the capture.
 
-For a page that is likely to record, call `prepareCapture({ workerUrl, workletUrl })` on entry. It starts loading the two modules before the microphone is requested. Call the returned `start(track, { onEvent })` once from the normal Start flow, or call `dispose()` when the page leaves without recording. The first-choice graph is 16 kHz. Ison falls back to device-rate conversion if the browser rejects the default source graph.
+Not using Vite? Serve `dist/worker.js` and `dist/worklet.js` from your own origin and pass their URLs.
 
-> [!TIP]
-> **Buffer ownership in one sentence:** read frame buffers synchronously, and copy the valid prefix if you keep bytes
-> after the callback. For a sink on another Worker, pass its `MessagePort` as `sink` in place of `onEvent` and call
-> `consumeCapture(port, handler)` on that Worker.
+## What you receive
 
-Use `capture.done` to observe a fatal error before Stop. A stalled receiver exhausts a bounded buffer and gets a terminal error with the first undelivered output offset. A fatal error settles the session once the terminal error event reaches the sink; an external `sink` port does not need to reply, and the session still settles within a short bounded grace if it never does. Stop drains the partial frame and waits for the sink to acknowledge it. The caller continues to own the track.
+| Event   | Carries                                                 | Means                                                             |
+| ------- | ------------------------------------------------------- | ----------------------------------------------------------------- |
+| `frame` | `pcm`, `samples`, `sampleOffset`, `sequence`, `partial` | 320 samples of little-endian PCM16. Offsets never skip or repeat. |
+| `track` | `state`: `muted`, `unmuted` or `ended`                  | The browser or the user did something to the microphone.          |
+| `end`   | `samples`                                               | You called `stop()` and this is the total.                        |
+| `error` | `message`, `sampleOffset`                               | The capture is over. `sampleOffset` is the first sample you lack. |
 
-## 🛡️ The six guarantees
+Frames also carry `firstSampleAtMs`, `captureReadyAtMs` and `workerAtMs`, for measuring latency.
 
-Every Symlab library keeps the same six guarantees. Each guarantee has its own attack-test file in
-[test/guarantees/](test/guarantees).
-
-| Guarantee                    | Promise                                                                                                                         | How Ison keeps it                                                                                                                                     | Tests                              |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| **Nothing throws**           | A failure is reported through the library's typed error/result channel; an unexpected fault never escapes as an uncaught crash. | setup/start failures reject with branded `IsonError`; protocol guards turn malformed messages into typed failures; sink callback faults are contained | `nothing-throws.test.mjs`          |
-| **Always keeps working**     | After any contained fault the next operation runs normally; pending work is not stranded and nothing waits for ever.            | a failed session settles and releases only its own resources; a later capture starts normally; timeouts bound startup and drain                       | `keeps-working.test.mjs`           |
-| **Action faults don't halt** | A failing action, listener or callback is reported, and the surrounding step, stream or cleanup still completes.                | sink, worker and worklet faults are reported, frame buffers recycled, and cleanup/ownership drain still completes                                     | `action-faults-dont-halt.test.mjs` |
-| **Atomic**                   | Refused or failed work changes nothing shared and never exposes a half-finished result.                                         | failed setup/stop closes only that session's resources and never ends a borrowed track; frames carry whole samples with exact offsets                 | `atomic.test.mjs`                  |
-| **Idempotent**               | Repeating a request, flush, stop or cleanup has the same effect as doing it once; safe-to-repeat work runs once.                | repeated `stop()` returns the same promise; `dispose()`, cleanup and buffer recycling are safe to repeat and settle once                              | `idempotent.test.mjs`              |
-| **One step at a time**       | Operations run in order and complete before the next starts; snapshots never show half a step.                                  | frames are sequenced with contiguous offsets; an input gap is refused as a protocol failure; stop drains exactly one final tail                       | `one-step-at-a-time.test.mjs`      |
-
-## 🏗️ Architecture
+## How it stays steady
 
 ```mermaid
 flowchart LR
-  T["Caller track<br/>16 kHz default"] --> W["AudioWorklet<br/>128-sample quanta"]
-  W -->|"MessagePort"| K["Worker<br/>frame · resample · pool"]
-  K -->|"transferred frames"| S["Sink<br/>onEvent or consumeCapture"]
-  S -.->|"recycled buffers"| K
+  T["Your track"] --> W["Audio thread<br/>collects samples"]
+  W -->|"hands over the buffer"| K["Worker<br/>resamples if needed<br/>cuts 20 ms frames"]
+  K -->|"hands over the frame"| S["Your onEvent"]
+  S -.->|"empty buffer goes back"| K
 ```
 
-The source is divided into small layers in `src/`. Imports go downwards only:
+Buffers are handed from thread to thread, never copied, and come back to be filled again. There are only so many:
+`bufferMs` worth. If your code stops taking frames, they run out, and the capture ends with `BUFFER_EXHAUSTED` instead
+of eating memory or dropping sound quietly.
 
-| Module                     | Responsibility                                                       |
-| -------------------------- | -------------------------------------------------------------------- |
-| `errors.ts`                | `IsonError`, stable error codes, `isIsonError`, `toIsonError`        |
-| `protocol.ts`              | wire message types, constants, protocol version, runtime guards      |
-| `contracts.ts`             | `CaptureOptions`, `CaptureSession`, `PreparedCapture`                |
-| `pcm.ts`                   | `pcm16`, `pcm16ToFloat32`                                            |
-| `frame-pool.ts`            | fixed-size output buffer pool recycled through the sink port         |
-| `resampler.ts`             | stateful polyphase windowed-sinc resampler                           |
-| `settings.ts`              | validation and normalization of capture options                      |
-| `sink.ts`                  | `consumeCapture`: synchronous sink helper with recycling             |
-| `resources.ts`             | audio context, worklet module, worker readiness and cleanup          |
-| `session.ts`               | one capture session: source fallback, handshake, stop/drain, cleanup |
-| `capture.ts`               | public `prepareCapture` and `startCapture` entry points              |
-| `worker-capture.ts`        | worker-side framing, resampling, buffering and drain protocol        |
-| `worker.ts` / `worklet.ts` | browser worker and AudioWorklet entry points                         |
-| `index.ts`                 | public API barrel                                                    |
+Ison first asks the browser to run the audio at 16 kHz, so nothing needs converting. If the browser refuses, it takes
+the device's own rate and resamples. `capture.contextRate` tells you which you got.
 
-### Failure and ownership model
+## Options
 
-- **Typed failures:** `IsonError` carries a stable `code`, optional `stage`, optional `sampleOffset` and `cause`; `isIsonError` recognises Ison's own errors.
-- **Consistent async setup:** both `prepareCapture` and `startCapture` report invalid options through rejection instead of mixing synchronous throws with rejected promises.
-- **Contained cleanup:** `settle` releases track listeners, nodes, ports, sink cleanup and the audio context exactly once; cleanup steps are best-effort and idempotent.
-- **Track ownership:** the caller owns the supplied track and releases it; Ison only attaches capture nodes and listeners, and stopping leaves a borrowed call track live.
-- **Validated protocol:** worker, worklet and sink messages are checked at runtime and carry an optional protocol version; malformed messages become typed protocol failures instead of crashes.
-- **Protocol shape:** the worklet sends pooled input buffers to the worker, the worker frames PCM16 and transfers recycled buffers through the sink port. `capture.done` settles on drain or fatal failure; external sinks get a short bounded grace to receive terminal error events.
+| Option                    | Default            | What it does                                                                     |
+| ------------------------- | ------------------ | -------------------------------------------------------------------------------- |
+| `frameMs`                 | `20`               | `10` halves the wait for each frame and doubles their number                     |
+| `bufferMs`                | `300`              | How long your code may stall before the capture ends. Up to 5000                 |
+| `timeoutMs`               | `5000`             | The longest that starting, and stopping, may take                                |
+| `contextRate`             | 16 kHz             | `"device"` forces resampling, to test it                                         |
+| `sink`                    | none               | A `MessagePort` in place of `onEvent`; read it with `consumeCapture` in a worker |
+| `workerUrl`, `workletUrl` | beside the package | Where your server keeps the two files                                            |
 
-## 🎙️ Example pipeline
+Sending frames from the worker that owns your socket? Pass `sink` and the page's thread never touches the sound.
 
-[`example/`](./example/README.md) is a complete capture-to-transcript pipeline: the browser page prepares Ison on load, captures at the native 16 kHz graph, and streams 20 ms PCM16 frames to a local server that checks continuity, runs faster-whisper locally (Silero VAD, offline), and optionally compares ElevenLabs, Alibaba, and OpenRouter ASR. Every run scores WER/CER against reference scripts and reports latency and real-time factors. Cloud providers are opt-in (`--cloud`); local-only is the default.
+## When something breaks
 
-## 🛠️ Development
+Every rejection is an `IsonError` with a `code` you can switch on, such as `INVALID_TRACK`, `WORKLET_UNAVAILABLE` (the
+page is not served over HTTPS), `START_TIMEOUT` or `BUFFER_EXHAUSTED`. Failures before you stop reach `capture.done`.
 
-```sh
-npm install
-npm run build
-npm test
-npm run check
-npm run bench
-```
+Ison cleans up its own audio context, worker and ports each time, once. It never stops your track, so a capture that
+fails during a call does not hang up the call.
 
-`npm run check` runs build, typecheck, lint, import-layer check, format check and the full test suite. `npm run bench` runs the portable micro-benchmarks in `benchmarks/` for PCM16 conversion, resampling, frame-pool recycling and protocol guards. `npm pack --dry-run` verifies the published tarball.
+<details>
+<summary><b>The six Symlab guarantees, and the test file that attacks each one</b></summary>
 
-## ⚡ Benchmarks
+| Guarantee                | What Ison does                                                                 | Attacked in                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| Nothing throws           | Bad options, bad messages and throwing sinks all end as a rejected `IsonError` | [`nothing-throws`](test/guarantees/nothing-throws.test.mjs)                   |
+| Always keeps working     | A failed capture releases only its own things; the next one starts normally    | [`keeps-working`](test/guarantees/keeps-working.test.mjs)                     |
+| Action faults don't halt | Cleanup finishes even when your callback throws                                | [`action-faults-dont-halt`](test/guarantees/action-faults-dont-halt.test.mjs) |
+| Atomic                   | Frames hold whole samples; a failed start never ends your track                | [`atomic`](test/guarantees/atomic.test.mjs)                                   |
+| Idempotent               | `stop()` twice is one stop, with one promise                                   | [`idempotent`](test/guarantees/idempotent.test.mjs)                           |
+| One step at a time       | A gap in the input ends the capture; it is never papered over                  | [`one-step-at-a-time`](test/guarantees/one-step-at-a-time.test.mjs)           |
 
-Measured on Node `v24.14.0` (`win32 x64`) with `npm run bench`:
+</details>
 
-| Benchmark                               |              Result |         Approx. |
-| --------------------------------------- | ------------------: | --------------: |
-| `pcm16ToFloat32` (1 s @ 16 kHz)         |      9,001 frames/s | ~144M samples/s |
-| PCM16 quantize (1M samples)             |         56 passes/s |   ~18 ns/sample |
-| Resample 48 kHz → 16 kHz (1 s audio)    |       127 seconds/s |  ~127× realtime |
-| Frame pool acquire + release            |  7,301,679 cycles/s |   ~137 ns/cycle |
-| Protocol guards (frame + input + reply) | 16,404,469 checks/s |    ~61 ns/check |
-| Memory: 10,000 frame pools              |   1.8 MB heap delta |     ~180 B/pool |
+## What it will not do
 
-These measure pure processing paths (PCM, resampling, pooling and guards), not browser AudioWorklet/Worker messaging. Single-run numbers vary with host load.
+- **Notice that the audio was suspended.** If the system pauses the audio context (a phone call on iOS, for example),
+  frames just stop: no event, no error. Watch for a silence of your own choosing until this is fixed.
+- **Tell you which mistake your callback made.** If `onEvent` throws, the code is `CAPTURE_FAILED` with your message,
+  and the original error is lost.
+- **Resample like a mastering studio.** From 48 kHz it is flat to 6 kHz and 4 dB down at 7 kHz. Speech is fine.
+- **Detect speech, transcribe, remove noise or write files.** It ends at the bytes.
 
-## 📄 License
+## From microphone to transcript
 
-MIT © fahara02. See [LICENSE](./LICENSE).
+[`example/`](./example/README.md) is a complete pipeline. A page streams frames to a local server, faster-whisper writes
+down what it heard without leaving your computer, and the result is scored against a script you read aloud. With
+`--cloud` it compares ElevenLabs, Alibaba and OpenRouter too.
+
+## How fast is Ison itself?
+
+Node 24.14 on Windows, one run of `npm run bench`. Processing only: no browser audio or messaging.
+
+| Work                              | Speed                                 |
+| --------------------------------- | ------------------------------------- |
+| Resampling 48 kHz to 16 kHz       | 127 times faster than the sound plays |
+| Turning a sample into PCM16       | 18 ns                                 |
+| Checking one message of each kind | 61 ns                                 |
+| Taking and returning a buffer     | 137 ns                                |
+
+## Good to know
+
+- ES modules only, with types. Needs `AudioWorklet`, which browsers allow only on HTTPS and on `localhost`.
+- Start from a click or a key press; browsers keep audio off until then.
+- The source is sixteen small files in [`src/`](src). Follow a sound through [`worklet.ts`](src/worklet.ts),
+  [`worker-capture.ts`](src/worker-capture.ts) and [`session.ts`](src/session.ts).
+
+To work on it: `npm install`, then `npm run check` for everything CI runs. `npm run lab:build` puts the lab in `site/`,
+ready to serve.
+
+Part of [Symlab](https://github.com/fahara02/Symlab). MIT © fahara02, see [LICENSE](./LICENSE).

@@ -1,5 +1,5 @@
 /**
- * Assembles the static Ison teaching lab for GitHub Pages.
+ * Assembles the Ison lab (Cut a Record) for GitHub Pages.
  *
  *   npm run lab:build
  *

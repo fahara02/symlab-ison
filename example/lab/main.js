@@ -1,529 +1,300 @@
+/**
+ * Cut a Record: Ison's frames become a groove, and the groove plays back from the captured bytes. The sink is a plain
+ * onEvent callback on this page's thread, so freezing the page really does stall the sink.
+ */
 import { isIsonError, pcm16ToFloat32, prepareCapture, sampleRate } from "./dist/index.js";
+import { startBand, startMicrophone } from "./band.js";
+import { Disc, DISC_FRAMES, frameAngle } from "./disc.js";
+
+const FRAME_SAMPLES = 320;
 
 const byId = (id) => document.getElementById(id);
-const canvas = byId("waveform");
-const frameRows = byId("frame-rows");
-const eventLog = byId("event-log");
-const pipeline = byId("pipeline");
-const pageStarted = performance.now();
+const cutButton = byId("cut");
+const playButton = byId("play");
+const saveButton = byId("save");
+const finder = byId("finder");
+const disc = new Disc(byId("disc"));
+const stillness = matchMedia("(prefers-reduced-motion: reduce)");
+const freezers = [...document.querySelectorAll("[data-freeze]")];
 
-const WAVE_SAMPLES = 3200; // ~0.20 s at 16 kHz
-const wave = new Float32Array(WAVE_SAMPLES);
+/** The record: one copy of the bytes of every frame, in order. */
+let record = [];
+let samplesCut = 0;
+let gaps = 0;
+let prepared;
+let capture;
+let source;
+/** "idle", "starting", "cutting" or "stopping". */
+let phase = "idle";
+let askedAt = 0;
+let froze = 0;
+let turned = 0;
+let marked;
+let player;
 
-let prepared = null;
-let capture = null;
-let source = null;
-let sessionOpen = false;
-let stopping = false;
-let startedAt = 0;
-let firstFrameMs = 0;
-let frames = 0;
-let partials = 0;
-let totalSamples = 0;
-let totalBytes = 0;
-let lastFrame = null;
+const chosen = (name) => document.querySelector(`input[name="${name}"]:checked`).value;
+const number = (value) => value.toLocaleString("en-GB");
+const say = (text) => (byId("status").textContent = text);
 
-const refs = {
-  prep: byId("prep-status"),
-  start: byId("start-btn"),
-  stop: byId("stop-btn"),
-  pill: byId("status-pill"),
-  title: byId("session-title"),
-  source: byId("source-select"),
-  frame: byId("frame-select"),
-  buffer: byId("buffer-select"),
-  rate: byId("stat-rate"),
-  rateNote: byId("stat-rate-note"),
-  frames: byId("stat-frames"),
-  partials: byId("stat-partials"),
-  samples: byId("stat-samples"),
-  duration: byId("stat-duration"),
-  first: byId("stat-first"),
-  fps: byId("stat-fps"),
-  bytes: byId("stat-bytes"),
-  levelBar: byId("level-bar"),
-  rms: byId("rms-value"),
-  peak: byId("peak-value"),
-  scopeEmpty: byId("scope-empty"),
-  explanation: byId("explanation"),
-  explainTitle: byId("explain-title"),
-  explainBody: byId("explain-body"),
-  factEvent: byId("fact-event"),
-  factOffset: byId("fact-offset"),
-  factSamples: byId("fact-samples"),
-  factWorker: byId("fact-worker"),
-  liveCode: byId("live-code"),
-  copyCode: byId("copy-code"),
-};
+// ---- Preparing: the worklet and the worker load before anyone presses the button ---------------------------------
 
-function setPill(text, state) {
-  refs.pill.textContent = text;
-  refs.pill.dataset.state = state;
-}
-
-function setTitle(text) {
-  refs.title.textContent = text;
-}
-
-function setExplanation(tone, title, body) {
-  refs.explanation.dataset.tone = tone;
-  refs.explainTitle.textContent = title;
-  refs.explainBody.textContent = body;
-}
-
-function setFacts(event, offset, samples, worker) {
-  refs.factEvent.textContent = event;
-  refs.factOffset.textContent = offset;
-  refs.factSamples.textContent = samples;
-  refs.factWorker.textContent = worker;
-}
-
-function logEvent(kind, message) {
-  const empty = eventLog.querySelector(".log-empty");
-  if (empty) empty.remove();
-  const item = document.createElement("li");
-  item.className = "log-item";
-  item.dataset.kind = kind;
-  const time = document.createElement("span");
-  time.className = "log-time";
-  time.textContent = `${Math.round(performance.now() - pageStarted)} ms`;
-  const label = document.createElement("span");
-  label.className = "log-kind";
-  label.textContent = kind;
-  const text = document.createElement("span");
-  text.textContent = message;
-  item.append(time, label, text);
-  eventLog.prepend(item);
-  while (eventLog.children.length > 120) eventLog.lastElementChild.remove();
-}
-
-function updateLiveCode() {
-  const frameMs = refs.frame.value;
-  const bufferMs = refs.buffer.value;
-  refs.liveCode.textContent = `import { prepareCapture, pcm16ToFloat32 } from "@fhr-den/symlab-ison";
-
-const prepared = prepareCapture(); // loads worklet + worker once
-await prepared.ready;
-
-const capture = await prepared.start(track, {
-  frameMs: ${frameMs},      // ${frameMs === "10" ? "160" : "320"} samples per frame
-  bufferMs: ${bufferMs},    // bounded buffer + backpressure
-  onEvent(event) {
-    if (event.type === "frame") {
-      const samples = pcm16ToFloat32(event.pcm, event.samples);
-      consume(samples, event.sampleOffset, event.sequence);
-    }
-    if (event.type === "end") console.log("drained", event.samples);
-  },
-});
-
-await capture.stop(); // drains one final partial frame`;
-}
-
-function resetSessionView() {
-  frames = 0;
-  partials = 0;
-  totalSamples = 0;
-  totalBytes = 0;
-  firstFrameMs = 0;
-  startedAt = performance.now();
-  lastFrame = null;
-  wave.fill(0);
-  frameRows.innerHTML =
-    '<tr><td colspan="6" class="empty-row">No frames yet. Press Start to capture audio.</td></tr>';
-  eventLog.innerHTML = '<li class="log-empty">Events will appear here.</li>';
-  updateStats();
-  refs.scopeEmpty.textContent = "Waiting for the first frame…";
-  refs.rms.textContent = "0.000";
-  refs.peak.textContent = "0.000";
-  refs.levelBar.style.width = "0%";
-  drawWave();
-}
-
-function updateStats() {
-  const duration = totalSamples / sampleRate;
-  const elapsed = startedAt ? (performance.now() - startedAt) / 1000 : 0;
-  const fps = elapsed > 0 ? frames / elapsed : 0;
-  refs.frames.textContent = String(frames);
-  refs.partials.textContent = String(partials);
-  refs.samples.textContent = totalSamples.toLocaleString();
-  refs.duration.textContent = duration.toFixed(2);
-  refs.bytes.textContent = totalBytes.toLocaleString();
-  refs.first.textContent = firstFrameMs ? `${firstFrameMs.toFixed(1)} ms` : "—";
-  refs.fps.textContent = fps ? fps.toFixed(1) : "—";
-}
-
-function appendWave(samples) {
-  if (samples.length >= wave.length) {
-    wave.set(samples.subarray(samples.length - wave.length));
-    return;
-  }
-  wave.copyWithin(0, samples.length);
-  wave.set(samples, wave.length - samples.length);
-}
-
-function drawWave() {
-  const width = Math.max(240, Math.round(canvas.getBoundingClientRect().width || 920));
-  const height = 190;
-  const ratio = Math.min(window.devicePixelRatio || 1, 2);
-  if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
-    canvas.width = Math.round(width * ratio);
-    canvas.height = Math.round(height * ratio);
-  }
-  const context = canvas.getContext("2d");
-  context.setTransform(ratio, 0, 0, ratio, 0, 0);
-  context.clearRect(0, 0, width, height);
-  context.strokeStyle = "rgba(111, 229, 255, 0.18)";
-  context.lineWidth = 1;
-  context.beginPath();
-  context.moveTo(0, height / 2);
-  context.lineTo(width, height / 2);
-  context.stroke();
-  if (!lastFrame) return;
-  context.strokeStyle = "#67e8ff";
-  context.lineWidth = 1.6;
-  context.beginPath();
-  for (let x = 0; x < width; x++) {
-    const index = Math.floor((x / Math.max(1, width - 1)) * (wave.length - 1));
-    const value = wave[index] ?? 0;
-    const y = height / 2 - value * (height * 0.38);
-    if (x === 0) context.moveTo(x, y);
-    else context.lineTo(x, y);
-  }
-  context.stroke();
-}
-
-function addFrameRow(event) {
-  const empty = frameRows.querySelector(".empty-row");
-  if (empty) empty.parentElement.remove();
-  const row = document.createElement("tr");
-  const workerMs =
-    Number.isFinite(event.workerAtMs) && Number.isFinite(event.firstSampleAtMs)
-      ? Math.max(0, event.workerAtMs - event.firstSampleAtMs).toFixed(1)
-      : "—";
-  const cells = [
-    String(event.sequence),
-    event.sampleOffset.toLocaleString(),
-    String(event.samples),
-    event.partial ? '<span class="badge yes">partial</span>' : '<span class="badge no">full</span>',
-    (event.samples * 2).toLocaleString(),
-    workerMs,
-  ];
-  cells.forEach((cell, index) => {
-    const td = document.createElement("td");
-    if (index === 3) td.innerHTML = cell;
-    else td.textContent = cell;
-    row.append(td);
+function prepare() {
+  prepared?.dispose();
+  prepared = prepareCapture({
+    workletUrl: new URL("./dist/worklet.js", import.meta.url),
+    workerUrl: new URL("./dist/worker.js", import.meta.url),
+    ...(chosen("rate") === "device" ? { contextRate: "device" } : {}),
   });
-  frameRows.prepend(row);
-  while (frameRows.children.length > 40) frameRows.lastElementChild.remove();
-}
-
-function handleFrame(event) {
-  const samples = pcm16ToFloat32(event.pcm, event.samples);
-  let sum = 0;
-  let peak = 0;
-  for (const sample of samples) {
-    sum += sample * sample;
-    peak = Math.max(peak, Math.abs(sample));
-  }
-  const rms = Math.sqrt(sum / Math.max(1, samples.length));
-  appendWave(samples);
-  lastFrame = event;
-  drawWave();
-  refs.scopeEmpty.textContent = `Frame #${event.sequence} · ${event.samples} samples · offset ${event.sampleOffset.toLocaleString()}`;
-  refs.rms.textContent = rms.toFixed(3);
-  refs.peak.textContent = peak.toFixed(3);
-  refs.levelBar.style.width = `${Math.min(100, rms * 420)}%`;
-  frames += 1;
-  if (event.partial) partials += 1;
-  totalSamples += event.samples;
-  totalBytes += event.samples * 2;
-  if (frames === 1) {
-    firstFrameMs = performance.now() - startedAt;
-    logEvent("first", `first frame after ${firstFrameMs.toFixed(1)} ms (${event.samples} samples)`);
-  }
-  updateStats();
-  addFrameRow(event);
-  setExplanation(
-    "frame",
-    `Frame #${event.sequence} delivered`,
-    `The Worker transferred ${event.samples} samples (${event.samples * 2} bytes) at sample offset ${event.sampleOffset.toLocaleString()}. ${
-      event.partial ? "This is the drained tail frame." : "Full frame: the next frame continues exactly where this one ends."
-    }`,
-  );
-  setFacts(`frame #${event.sequence}`, event.sampleOffset.toLocaleString(), String(event.samples), `${event.workerAtMs.toFixed(1)}`);
-  if (frames === 1 || frames % 25 === 0 || event.partial) {
-    logEvent("frame", `#${event.sequence} · offset ${event.sampleOffset} · ${event.samples} samples · ${event.samples * 2} bytes${event.partial ? " · partial" : ""}`);
-  }
-}
-
-function handleEvent(event) {
-  if (event.type === "frame") {
-    handleFrame(event);
-    return;
-  }
-  if (event.type === "track") {
-    logEvent("track", `track ${event.state}`);
-    setExplanation("track", `Track ${event.state}`, `The caller-owned track reported ${event.state}. Ison does not stop or release the track.`);
-    return;
-  }
-  if (event.type === "end") {
-    logEvent("end", `end · ${event.samples} total samples drained`);
-    refs.scopeEmpty.textContent = `End · ${event.samples.toLocaleString()} samples drained`;
-    setExplanation(
-      "end",
-      "Drain complete",
-      `Stop drained exactly one final tail and reported ${event.samples.toLocaleString()} total samples. The sink can now acknowledge, and Ison closes its own graph and Worker.`,
-    );
-    setFacts("end", event.samples.toLocaleString(), "—", "—");
-    setPill("drained", "ready");
-    setTitle("Session drained");
-    return;
-  }
-  if (event.type === "error") {
-    logEvent("error", `${event.message} at offset ${event.sampleOffset}`);
-    setExplanation("error", "Capture fault", `${event.message} at sample offset ${event.sampleOffset}. The session settles after the terminal event.`);
-    setFacts("error", String(event.sampleOffset), "—", "—");
-    setPill("error", "error");
-  }
-}
-
-async function createTestToneSource() {
-  const context = new AudioContext();
-  if (context.state === "suspended") await context.resume();
-  const destination = context.createMediaStreamDestination();
-  const master = context.createGain();
-  master.gain.value = 0.2;
-  const tones = [
-    { freq: 180, gain: 0.55, type: "sine" },
-    { freq: 360, gain: 0.22, type: "triangle" },
-    { freq: 540, gain: 0.12, type: "sine" },
-  ];
-  const nodes = [];
-  for (const tone of tones) {
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
-    oscillator.type = tone.type;
-    oscillator.frequency.value = tone.freq;
-    gain.gain.value = tone.gain;
-    oscillator.connect(gain).connect(master);
-    oscillator.start();
-    nodes.push(oscillator);
-  }
-  const lfo = context.createOscillator();
-  const lfoGain = context.createGain();
-  lfo.frequency.value = 1.4;
-  lfoGain.gain.value = 0.06;
-  lfo.connect(lfoGain).connect(master.gain);
-  lfo.start();
-  nodes.push(lfo);
-  const amplitude = context.createOscillator();
-  const amplitudeGain = context.createGain();
-  amplitude.frequency.value = 3.1;
-  amplitudeGain.gain.value = 0.08;
-  amplitude.connect(amplitudeGain).connect(master.gain);
-  amplitude.start();
-  nodes.push(amplitude);
-  master.connect(destination);
-  const track = destination.stream.getAudioTracks()[0];
-  if (!track) throw new Error("Browser did not create a synthetic audio track");
-  return {
-    label: "built-in test tone",
-    track,
-    async dispose() {
-      for (const node of nodes) {
-        try {
-          node.stop();
-        } catch {
-          // already stopped
-        }
-      }
-      try {
-        await context.close();
-      } catch {
-        // already closed
-      }
-    },
-  };
-}
-
-async function createMicrophoneSource() {
-  if (!navigator.mediaDevices?.getUserMedia) throw new Error("This browser does not provide microphone capture");
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  prepared.ready.catch((error) => {
+    // A disposed capture rejects too; only the one now in use matters.
+    if (!(isIsonError(error) && error.code === "RESOURCES_CLOSED")) say(explain(error));
   });
-  const track = stream.getAudioTracks()[0];
-  if (!track) throw new Error("No audio track was provided by the microphone");
-  return {
-    label: "live microphone",
-    track,
-    async dispose() {
-      for (const item of stream.getTracks()) item.stop();
-    },
-  };
 }
 
-function armPreparation() {
-  refs.start.disabled = true;
-  refs.prep.textContent = "loading worklet + worker…";
-  setPill("loading", "loading");
+function explain(error) {
+  if (error?.name === "NotAllowedError") return "The microphone was not allowed. The band needs no permission.";
+  if (error?.name === "NotFoundError") return "No microphone was found. The band needs none.";
+  return isIsonError(error) ? `${error.code}: ${error.message}.` : String(error);
+}
+
+// ---- Cutting -----------------------------------------------------------------------------------------------------
+
+function onFrame(event) {
+  if (event.sampleOffset !== samplesCut) gaps += 1;
+  if (record.length === 0) byId("first").textContent = `${Math.round(performance.now() - askedAt)} ms`;
+  // The buffer goes back to Ison's pool when this function returns, so the record keeps a copy of its own.
+  const bytes = event.pcm.slice(0, event.samples * 2);
+  disc.cut(record.length, pcm16ToFloat32(bytes), FRAME_SAMPLES);
+  record.push({ bytes, offset: event.sampleOffset, sequence: event.sequence, partial: event.partial });
+  samplesCut += event.samples;
+  if (record.length >= DISC_FRAMES && phase === "cutting") void stop();
+}
+
+function onEvent(event) {
+  if (event.type === "frame") onFrame(event);
+  else if (event.type === "error") disc.scratch(event.sampleOffset / FRAME_SAMPLES);
+}
+
+async function start() {
+  stopPlayer();
+  setPhase("starting");
+  record = [];
+  samplesCut = 0;
+  gaps = 0;
+  marked = undefined;
+  turned = 0;
+  disc.wipe();
+  disc.title("", "");
+  byId("freeze-result").textContent = "Cutting. Freeze the page whenever you like.";
   try {
-    prepared = prepareCapture({
-      workerUrl: new URL("./dist/worker.js", import.meta.url),
-      workletUrl: new URL("./dist/worklet.js", import.meta.url),
-    });
+    source = chosen("source") === "mic" ? await startMicrophone() : await startBand(byId("heard").checked);
+    askedAt = performance.now();
+    capture = await prepared.start(source.track, { bufferMs: Number(chosen("buffer")), onEvent });
+    capture.done.then(finish, fail);
+    byId("rate-now").textContent =
+      capture.contextRate === sampleRate ? "16,000 Hz, as asked" : `${number(capture.contextRate)} Hz, resampled`;
+    setPhase("cutting");
+    say("Cutting. One turn of the disc is 90 frames.");
   } catch (error) {
-    refs.prep.textContent = `preparation failed: ${error.message}`;
-    setPill("error", "error");
-    logEvent("error", `prepareCapture: ${error.message}`);
-    return;
-  }
-  const preparedAt = performance.now();
-  prepared.ready.then(
-    () => {
-      const elapsed = performance.now() - preparedAt;
-      refs.prep.textContent = `modules ready in ${elapsed.toFixed(0)} ms (no microphone opened)`;
-      setPill("ready", "ready");
-      setTitle("Ready to start");
-      refs.start.disabled = false;
-      logEvent("ready", `worklet + worker loaded in ${elapsed.toFixed(0)} ms`);
-    },
-    (error) => {
-      const message = isIsonError(error) ? `${error.code}: ${error.message}` : String(error);
-      refs.prep.textContent = `preparation failed: ${message}`;
-      setPill("error", "error");
-      setTitle("Preparation failed");
-      logEvent("error", `preparation failed: ${message}`);
-    },
-  );
-}
-
-async function startSession() {
-  if (sessionOpen || stopping || !prepared) return;
-  const kind = refs.source.value;
-  const frameMs = Number(refs.frame.value);
-  const bufferMs = Number(refs.buffer.value);
-  refs.start.disabled = true;
-  refs.stop.disabled = true;
-  refs.prep.textContent = "opening source…";
-  setPill("starting", "loading");
-  setTitle(`Starting ${kind === "mic" ? "microphone" : "test tone"}…`);
-  resetSessionView();
-  logEvent("start", `start requested · source=${kind} · frameMs=${frameMs} · bufferMs=${bufferMs}`);
-  try {
-    source = kind === "mic" ? await createMicrophoneSource() : await createTestToneSource();
-    logEvent("track", `source ready: ${source.label}`);
-    capture = await prepared.start(source.track, { frameMs, bufferMs, onEvent: handleEvent });
-    sessionOpen = true;
-    stopping = false;
-    startedAt = performance.now();
-    pipeline.dataset.state = "streaming";
-    refs.rate.textContent = `${capture.contextRate.toLocaleString()} Hz`;
-    refs.rateNote.textContent = capture.contextRate === sampleRate ? "native 16 kHz graph" : "device rate + resampler";
-    setPill("capturing", "streaming");
-    setTitle(`Capturing ${source.label}`);
-    refs.prep.textContent = `capture ready · ${capture.contextRate} Hz · ${frameMs} ms frames`;
-    refs.stop.disabled = false;
-    setExplanation(
-      "frame",
-      "Capture started",
-      `The graph is running at ${capture.contextRate} Hz. Every completed frame is delivered to onEvent with contiguous sample offsets.`,
-    );
-    setFacts("started", "0", "—", "—");
-    logEvent("start", `capturing at ${capture.contextRate} Hz (${capture.contextRate === sampleRate ? "native" : "device fallback"})`);
-    void capture.done.catch((error) => {
-      if (stopping) return;
-      logEvent("error", `capture failed: ${error.message}`);
-      setExplanation("error", "Capture failed", error.message);
-      setPill("error", "error");
-      finishSession("error");
-    });
-  } catch (error) {
-    const message = isIsonError(error) ? `${error.code}: ${error.message}` : String(error);
-    logEvent("error", `start failed: ${message}`);
-    setExplanation("error", "Could not start capture", message);
-    setPill("error", "error");
-    setTitle("Start failed");
-    refs.prep.textContent = `start failed: ${message}`;
-    await source?.dispose();
-    source = null;
-    capture = null;
-    sessionOpen = false;
-    pipeline.dataset.state = "idle";
-    refs.stop.disabled = true;
-    armPreparation();
+    release();
+    say(explain(error));
   }
 }
 
-async function stopSession() {
-  if (!capture || stopping) return;
-  stopping = true;
-  refs.stop.disabled = true;
-  refs.start.disabled = true;
-  setPill("draining", "loading");
-  setTitle("Draining the tail…");
-  logEvent("stop", "capture.stop() requested");
-  try {
-    await capture.stop();
-    logEvent("stop", "capture.stop() resolved");
-    finishSession("drained");
-  } catch (error) {
-    logEvent("error", `stop failed: ${error.message}`);
-    setPill("error", "error");
-    finishSession("error");
+async function stop() {
+  if (phase !== "cutting") return;
+  setPhase("stopping");
+  await capture.stop().catch(() => undefined);
+}
+
+function release() {
+  source?.dispose();
+  source = undefined;
+  capture = undefined;
+  setPhase("idle");
+  prepare();
+}
+
+function finish() {
+  const last = record.at(-1);
+  release();
+  const seconds = (samplesCut / sampleRate).toFixed(1);
+  disc.title(`${number(record.length)} frames`, `${seconds} seconds`);
+  const tail = last?.partial
+    ? ` The last frame was cut short at ${last.bytes.byteLength / 2} samples, and stop() still delivered it: it is the blue mark at the end.`
+    : "";
+  say(`Done: ${number(samplesCut)} samples, ${gaps === 0 ? "none missing" : `${gaps} gaps`}.${tail}`);
+  if (!froze) byId("freeze-result").textContent = "Start cutting first, then freeze the page.";
+}
+
+function fail(error) {
+  release();
+  disc.title(`${number(record.length)} frames`, "scratched");
+  if (samplesCut === 0) return say(explain(error));
+  say(`The capture ended itself at sample ${number(samplesCut)}. Everything before that is on the disc.`);
+  byId("freeze-result").textContent = froze
+    ? `Scratched. The page was away for ${froze} ms and the buffer holds ${chosen("buffer")}. Ison stopped with ${error.code} at sample ${number(samplesCut)}, so you know exactly where the sound ends.`
+    : error.code === "BUFFER_EXHAUSTED"
+      ? `Scratched, and not by you: this page was too busy to take its frames for longer than ${chosen("buffer")} ms. Try a larger buffer.`
+      : explain(error);
+}
+
+function setPhase(next) {
+  phase = next;
+  const cutting = next === "cutting";
+  cutButton.textContent = cutting ? "Lift the needle" : "Lower the needle";
+  cutButton.disabled = next === "starting" || next === "stopping";
+  for (const button of freezers) button.disabled = !cutting;
+  const done = next === "idle" && record.length > 0;
+  playButton.disabled = !done;
+  saveButton.disabled = !done;
+  finder.disabled = !done;
+  finder.max = String(Math.max(0, record.length - 1));
+  for (const input of document.querySelectorAll('input[name="source"], input[name="rate"], input[name="buffer"]')) {
+    input.disabled = next !== "idle";
   }
+  if (done) inspect(Math.min(Math.floor(record.length / 2), record.length - 1), false);
 }
 
-function finishSession(reason) {
-  if (!sessionOpen && !source) return;
-  sessionOpen = false;
-  stopping = false;
-  capture = null;
-  const oldSource = source;
-  source = null;
-  void oldSource?.dispose();
-  pipeline.dataset.state = "idle";
-  refs.stop.disabled = true;
-  refs.start.disabled = true;
-  if (reason === "drained") {
-    setTitle("Session drained");
-    refs.prep.textContent = "resources closed · preparing modules for the next run…";
-  } else {
-    setTitle("Session ended with a fault");
-    refs.prep.textContent = "resources closed after fault · preparing again…";
-  }
-  updateStats();
-  armPreparation();
-}
+// ---- Freezing the page: the sink is on this thread, so this stalls it for real -----------------------------------
 
-function updateStartLabel() {
-  refs.start.textContent = refs.source.value === "mic" ? "Start microphone" : "Start test tone";
-}
-
-refs.start.addEventListener("click", () => void startSession());
-refs.stop.addEventListener("click", () => void stopSession());
-refs.source.addEventListener("change", updateStartLabel);
-refs.frame.addEventListener("change", updateLiveCode);
-refs.buffer.addEventListener("change", updateLiveCode);
-refs.copyCode.addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText(refs.liveCode.textContent ?? "");
-    refs.copyCode.textContent = "Copied";
+function freeze(ms) {
+  const before = record.length;
+  froze = ms;
+  byId("freeze-result").textContent = `Frozen for ${ms} ms…`;
+  // Two frames, so that the sentence above is painted before the page stops.
+  requestAnimationFrame(() =>
     setTimeout(() => {
-      refs.copyCode.textContent = "Copy";
-    }, 1200);
-  } catch {
-    refs.copyCode.textContent = "Select";
-  }
-});
-window.addEventListener("resize", drawWave);
-window.addEventListener("beforeunload", () => {
-  if (!sessionOpen) prepared?.dispose();
-  void source?.dispose();
-});
+      const until = performance.now() + ms;
+      while (performance.now() < until);
+      setTimeout(() => {
+        if (phase !== "cutting") return;
+        froze = 0;
+        byId("freeze-result").textContent =
+          `Survived. For ${ms} ms this page could do nothing, and the audio thread and the worker kept cutting. ` +
+          `${record.length - before} frames arrived after it, ${gaps === 0 ? "with no sample missing" : `with ${gaps} gaps`}.`;
+      }, 250);
+    }, 30),
+  );
+}
 
-updateStartLabel();
-updateLiveCode();
-resetSessionView();
-armPreparation();
+// ---- Playing it back, from the bytes -----------------------------------------------------------------------------
+
+function play() {
+  if (player) {
+    stopPlayer();
+    return;
+  }
+  const context = new AudioContext();
+  const buffer = context.createBuffer(1, Math.max(1, samplesCut), sampleRate);
+  for (const { bytes, offset } of record) buffer.copyToChannel(pcm16ToFloat32(bytes), 0, offset);
+  const sound = context.createBufferSource();
+  sound.buffer = buffer;
+  sound.connect(context.destination);
+  sound.onended = stopPlayer;
+  sound.start();
+  player = { context, at: () => (context.currentTime * sampleRate) / FRAME_SAMPLES };
+  playButton.textContent = "Stop";
+}
+
+function stopPlayer() {
+  if (!player) return;
+  void player.context.close();
+  player = undefined;
+  playButton.textContent = "Play it back";
+}
+
+function save() {
+  const header = new DataView(new ArrayBuffer(44));
+  const size = samplesCut * 2;
+  const text = (at, word) => [...word].forEach((letter, index) => header.setUint8(at + index, letter.charCodeAt(0)));
+  text(0, "RIFF");
+  header.setUint32(4, 36 + size, true);
+  text(8, "WAVEfmt ");
+  header.setUint32(16, 16, true);
+  header.setUint16(20, 1, true);
+  header.setUint16(22, 1, true);
+  header.setUint32(24, sampleRate, true);
+  header.setUint32(28, sampleRate * 2, true);
+  header.setUint16(32, 2, true);
+  header.setUint16(34, 16, true);
+  text(36, "data");
+  header.setUint32(40, size, true);
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([header, ...record.map(({ bytes }) => bytes)], { type: "audio/wav" }));
+  link.download = "ison-record.wav";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+// ---- Reading the groove ------------------------------------------------------------------------------------------
+
+function drawFrame(samples) {
+  const canvas = byId("frame-wave");
+  const ratio = Math.min(window.devicePixelRatio || 1, 2);
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  canvas.width = width * ratio;
+  canvas.height = height * ratio;
+  const context = canvas.getContext("2d");
+  context.scale(ratio, ratio);
+  context.fillStyle = "#b9e4ec";
+  const step = width / FRAME_SAMPLES;
+  samples.forEach((sample, index) => {
+    const tall = Math.max(1, Math.abs(sample) * height * 0.95);
+    context.fillRect(index * step, height / 2 - (sample > 0 ? tall : 0), Math.max(1, step * 0.75), tall);
+  });
+}
+
+function inspect(index, show = true) {
+  const frame = record[index];
+  if (!frame) return;
+  marked = show ? index : undefined;
+  finder.value = String(index);
+  const bytes = [...new Uint8Array(frame.bytes, 0, Math.min(48, frame.bytes.byteLength))];
+  byId("bytes").textContent = bytes.map((byte) => byte.toString(16).padStart(2, "0")).join(" ");
+  byId("frame-name").textContent =
+    `Frame ${number(frame.sequence)} starts at sample ${number(frame.offset)}, ` +
+    `${(frame.offset / sampleRate).toFixed(2)} s in, and holds ${frame.bytes.byteLength / 2} samples.`;
+  drawFrame(pcm16ToFloat32(frame.bytes));
+}
+
+// ---- Drawing -----------------------------------------------------------------------------------------------------
+
+function draw() {
+  let head;
+  if (player) head = Math.min(player.at(), record.length);
+  else if (phase === "cutting" || phase === "stopping") head = record.length;
+  if (head !== undefined && !stillness.matches) {
+    // The head stays at the right and the disc turns under it. Frames come in steps of 20 ms; this smooths the turn.
+    const target = -head * frameAngle;
+    turned += (target - turned) * 0.35;
+  }
+  disc.draw({ turned, head, marked });
+  byId("frames").textContent = number(record.length);
+  byId("samples").textContent = number(samplesCut);
+  requestAnimationFrame(draw);
+}
+
+// ---- Wiring ------------------------------------------------------------------------------------------------------
+
+cutButton.addEventListener("click", () => {
+  froze = phase === "cutting" ? froze : 0;
+  void (phase === "cutting" ? stop() : start());
+});
+playButton.addEventListener("click", play);
+saveButton.addEventListener("click", save);
+finder.addEventListener("input", () => inspect(Number(finder.value)));
+byId("disc").addEventListener("click", (event) => {
+  if (phase !== "idle" || player) return;
+  const frame = disc.frameAt(event.clientX, event.clientY, turned);
+  if (frame !== undefined) inspect(frame);
+});
+byId("heard").addEventListener("change", (event) => source?.setHeard(event.target.checked));
+for (const button of freezers) button.addEventListener("click", () => freeze(Number(button.dataset.freeze)));
+for (const input of document.querySelectorAll('input[name="rate"]')) input.addEventListener("change", prepare);
+window.addEventListener("pagehide", () => source?.dispose());
+
+prepare();
+setPhase("idle");
+draw();
