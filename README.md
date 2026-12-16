@@ -1,12 +1,30 @@
 <p align="center">
-  <img src="assets/logo.png" alt="Symlab Ison" width="220" />
+  <img src="assets/logo.png" alt="Symlab Ison" width="240" />
 </p>
 
-# Ison PCM
+<h1 align="center">Symlab Ison</h1>
+
+<p align="center">
+  <strong>Low-latency browser PCM capture for speech streams.</strong>
+</p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/@fhr-den/symlab-ison"><img src="https://img.shields.io/npm/v/@fhr-den/symlab-ison?style=for-the-badge&color=0bb5e0" alt="npm version" /></a>
+  <img src="https://img.shields.io/badge/audio-16%20kHz%20PCM16-0f2f56?style=for-the-badge" alt="16 kHz PCM16" />
+  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript" />
+</p>
 
 Ison captures a caller-owned browser audio track as 16 kHz mono signed 16-bit little-endian PCM. The AudioWorklet sends pooled buffers directly to a dedicated Worker for PCM framing and, when needed, stateful resampling. Capture uses 20 ms frames by default. Set `frameMs: 10` to compare finer frames.
 
-## Use the package
+## Quick start
+
+### 1. Install
+
+```sh
+npm install @fhr-den/symlab-ison
+```
+
+### 2. Capture and stop a track
 
 ```ts
 import { startCapture } from "@fhr-den/symlab-ison";
