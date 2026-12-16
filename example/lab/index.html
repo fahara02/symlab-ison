@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ison Lab - 16 kHz PCM Capture, Frame by Frame</title>
+    <meta
+      name="description"
+      content="An interactive teaching lab for Symlab Ison: browser audio capture from an AudioWorklet to a Worker, 16 kHz PCM16 frames, pooled buffers and drain semantics."
+    />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="styles.css" />
+    <script type="module" src="./main.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="./index.html" aria-label="Ison Lab home">
+        <img src="assets/logo.png" alt="" width="44" height="44" />
+        <span>
+          <strong>Ison Lab</strong>
+          <small>Lesson 1 &middot; 16 kHz PCM capture</small>
+        </span>
+      </a>
+      <nav class="topnav" aria-label="Lab sections">
+        <a href="#lab">Live lab</a>
+        <a href="#pipeline">Pipeline</a>
+        <a href="#guarantees">Guarantees</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a class="repo-link" href="https://github.com/fahara02/symlab-ison" target="_blank" rel="noreferrer">Source &nearr;</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero" id="lab">
+        <div class="lesson">
+          <p class="eyebrow">Audio capture, made visible</p>
+          <h1>Hear the pipeline, frame by frame.</h1>
+          <p class="lead">
+            <strong>Ison</strong> turns a browser audio track into a steady stream of <b>16 kHz mono PCM16</b> frames. An
+            AudioWorklet captures the raw audio, a Worker frames and (if needed) converts it, and a sink receives every
+            frame with exact sample offsets. Press <b>Start</b> and watch a real capture run in this page.
+          </p>
+          <pre class="rule-shape"><code>prepareCapture()        // load worklet + worker before the gesture
+start(track, { onEvent }) // frame, track, end, error
+capture.stop()          // drain the final partial frame</code></pre>
+          <ol class="try">
+            <li>Wait for <b>modules ready</b>, then press <b>Start test tone</b>. No microphone permission is needed.</li>
+            <li>Watch the <b>waveform</b>, frame count, sample offset and <b>RMS level</b> move in real time.</li>
+            <li>Press <b>Stop &amp; drain</b>. The final partial frame arrives before the <code>end</code> event.</li>
+            <li>Open the <b>frame log</b> below to see the exact bytes, offsets and partial flag.</li>
+          </ol>
+        </div>
+
+        <div class="instrument-card">
+          <div class="instrument-head">
+            <div>
+              <p class="eyebrow">Capture session</p>
+              <h2 id="session-title">Preparing modules&hellip;</h2>
+            </div>
+            <span class="status-pill" id="status-pill" data-state="loading">loading</span>
+          </div>
+
+          <div class="pipeline" id="pipeline" aria-label="Ison capture pipeline">
+            <div class="pipe-stage" data-stage="track">
+              <span class="pipe-icon" aria-hidden="true">&#9834;</span>
+              <strong>Track</strong>
+              <small>caller owns it</small>
+            </div>
+            <span class="pipe-arrow" aria-hidden="true">&rarr;</span>
+            <div class="pipe-stage" data-stage="worklet">
+              <span class="pipe-icon" aria-hidden="true">&#9635;</span>
+              <strong>AudioWorklet</strong>
+              <small>128-sample quanta</small>
+            </div>
+            <span class="pipe-arrow" aria-hidden="true">&rarr;</span>
+            <div class="pipe-stage" data-stage="worker">
+              <span class="pipe-icon" aria-hidden="true">&#9881;</span>
+              <strong>Worker</strong>
+              <small>frame + resample</small>
+            </div>
+            <span class="pipe-arrow" aria-hidden="true">&rarr;</span>
+            <div class="pipe-stage" data-stage="sink">
+              <span class="pipe-icon" aria-hidden="true">&#9636;</span>
+              <strong>Sink</strong>
+              <small>onEvent / port</small>
+            </div>
+          </div>
+
+          <div class="scope-wrap">
+            <canvas id="waveform" width="920" height="220" aria-label="Live PCM waveform"></canvas>
+            <div class="scope-meta">
+              <span id="scope-empty">Waiting for the first frame&hellip;</span>
+              <span id="scope-window">last ~0.20 s &middot; 16 kHz PCM16</span>
+            </div>
+          </div>
+
+          <div class="control-row">
+            <label class="control">
+              <span>Source</span>
+              <select id="source-select">
+                <option value="tone">Built-in test tone (no mic)</option>
+                <option value="mic">Live microphone</option>
+              </select>
+            </label>
+            <label class="control">
+              <span>Frame</span>
+              <select id="frame-select">
+                <option value="20" selected>20 ms (320 samples)</option>
+                <option value="10">10 ms (160 samples)</option>
+              </select>
+            </label>
+            <label class="control">
+              <span>Buffer</span>
+              <select id="buffer-select">
+                <option value="60">60 ms</option>
+                <option value="120" selected>120 ms</option>
+                <option value="300">300 ms</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="action-row">
+            <button id="start-btn" class="btn primary" disabled>Start test tone</button>
+            <button id="stop-btn" class="btn danger" disabled>Stop &amp; drain</button>
+            <span class="prep-status" id="prep-status">loading worklet + worker&hellip;</span>
+          </div>
+
+          <div class="meter-row" aria-label="Live audio levels">
+            <span>RMS</span>
+            <div class="meter"><span id="level-bar" class="meter-fill"></span></div>
+            <span class="meter-value" id="rms-value">0.000</span>
+            <span>Peak</span>
+            <span class="meter-value" id="peak-value">0.000</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="stats-grid" aria-label="Live capture statistics">
+        <article class="stat-card">
+          <p class="stat-label">Graph rate</p>
+          <p class="stat-value" id="stat-rate">&mdash;</p>
+          <p class="stat-note" id="stat-rate-note">native or device fallback</p>
+        </article>
+        <article class="stat-card">
+          <p class="stat-label">Frames</p>
+          <p class="stat-value" id="stat-frames">0</p>
+          <p class="stat-note"><span id="stat-partials">0</span> partial</p>
+        </article>
+        <article class="stat-card">
+          <p class="stat-label">Samples delivered</p>
+          <p class="stat-value" id="stat-samples">0</p>
+          <p class="stat-note"><span id="stat-duration">0.00</span> s of audio</p>
+        </article>
+        <article class="stat-card">
+          <p class="stat-label">First frame</p>
+          <p class="stat-value" id="stat-first">&mdash;</p>
+          <p class="stat-note">from start() call</p>
+        </article>
+        <article class="stat-card">
+          <p class="stat-label">Throughput</p>
+          <p class="stat-value" id="stat-fps">&mdash;</p>
+          <p class="stat-note">frames per second</p>
+        </article>
+        <article class="stat-card">
+          <p class="stat-label">PCM bytes</p>
+          <p class="stat-value" id="stat-bytes">0</p>
+          <p class="stat-note">16-bit little-endian</p>
+        </article>
+      </section>
+
+      <section class="explain-grid">
+        <article class="panel explanation" id="explanation" data-tone="idle" aria-live="polite">
+          <p class="eyebrow">What just happened</p>
+          <h2 id="explain-title">Waiting at the start line.</h2>
+          <p id="explain-body">
+            The page prepared the AudioWorklet and Worker ahead of time. Starting will connect a real track and stream
+            frames through the pipeline.
+          </p>
+          <dl class="event-facts">
+            <div><dt>Latest event</dt><dd id="fact-event">&mdash;</dd></div>
+            <div><dt>Sample offset</dt><dd id="fact-offset">&mdash;</dd></div>
+            <div><dt>Samples in frame</dt><dd id="fact-samples">&mdash;</dd></div>
+            <div><dt>Worker timestamp</dt><dd id="fact-worker">&mdash;</dd></div>
+          </dl>
+        </article>
+
+        <article class="panel code-panel">
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">The same pipeline in code</p>
+              <h2>What this page is running</h2>
+            </div>
+            <button class="copy-btn" id="copy-code" type="button">Copy</button>
+          </div>
+          <pre class="code" id="live-code"></pre>
+        </article>
+      </section>
+
+      <section class="board" id="pipeline">
+        <article class="card full">
+          <header>
+            <p class="eyebrow">Architecture</p>
+            <h2>Why three browser worlds?</h2>
+            <p>Each stage has one job and one owner. Buffers are transferred, never copied unless you ask for bytes.</p>
+          </header>
+          <div class="stage-cards">
+            <div class="stage-card">
+              <span class="stage-num">01</span>
+              <h3>AudioWorklet</h3>
+              <p>
+                Runs on the audio render thread. It fills preallocated input buffers in 128-sample quanta and transfers
+                them to the Worker through a <code>MessagePort</code>. No DOM, no fetch, no blocking.
+              </p>
+              <code class="stage-code">new AudioWorkletNode(ctx, "symlab-ison-capture")</code>
+            </div>
+            <div class="stage-card">
+              <span class="stage-num">02</span>
+              <h3>Worker</h3>
+              <p>
+                Receives ordered input blocks, checks offsets, runs the stateful resampler when the graph is not 16 kHz,
+                assembles PCM16 frames and recycles buffers returned by the sink.
+              </p>
+              <code class="stage-code">20 ms frame = 320 samples = 640 bytes</code>
+            </div>
+            <div class="stage-card">
+              <span class="stage-num">03</span>
+              <h3>Sink</h3>
+              <p>
+                Your <code>onEvent</code> callback, or a <code>MessagePort</code> consumed by
+                <code>consumeCapture(port, handler)</code> on another Worker. Read bytes synchronously, copy what you
+                keep, and let Ison reuse the buffer.
+              </p>
+              <code class="stage-code">frame.pcm.slice(0, event.samples * 2)</code>
+            </div>
+          </div>
+        </article>
+
+        <article class="card">
+          <header>
+            <p class="eyebrow">Event vocabulary</p>
+            <h2>Four events, exact offsets</h2>
+          </header>
+          <table class="data-table">
+            <thead>
+              <tr><th>Event</th><th>Key fields</th><th>Meaning</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>frame</code></td><td><code>sequence, sampleOffset, samples, partial, pcm</code></td><td>One PCM16 chunk. Offsets are contiguous from 0.</td></tr>
+              <tr><td><code>track</code></td><td><code>state: muted | unmuted | ended</code></td><td>The supplied track changed state.</td></tr>
+              <tr><td><code>end</code></td><td><code>samples</code></td><td>Stop drained the final partial frame.</td></tr>
+              <tr><td><code>error</code></td><td><code>message, sampleOffset</code></td><td>A fatal capture fault at the first affected offset.</td></tr>
+            </tbody>
+          </table>
+        </article>
+
+        <article class="card">
+          <header>
+            <p class="eyebrow">Ownership</p>
+            <h2>Who owns what?</h2>
+          </header>
+          <ul class="check-list">
+            <li><b>You own the track.</b> Ison never stops or releases a microphone or borrowed call track.</li>
+            <li><b>Ison owns its graph.</b> On <code>stop()</code> or a fatal error it closes the context and terminates the Worker.</li>
+            <li><b>You own copied bytes.</b> Frame buffers are pooled; copy the valid prefix if you keep it past the callback.</li>
+            <li><b>Stop is idempotent.</b> Calling it twice returns the same promise; dispose is safe to repeat.</li>
+            <li><b>External sinks get grace.</b> A fatal error settles after a short bounded window if a foreign port never replies.</li>
+          </ul>
+        </article>
+
+        <article class="card full" id="guarantees">
+          <header>
+            <p class="eyebrow">The Symlab six guarantees</p>
+            <h2>What you can rely on</h2>
+            <p>
+              Every Symlab library keeps the same six guarantees. Ison's attack tests live under
+              <code>test/guarantees/</code>.
+            </p>
+          </header>
+          <div class="guarantee-grid">
+            <div class="guarantee"><span>01</span><h3>Nothing throws</h3><p>Setup and runtime failures reject with branded <code>IsonError</code>; malformed protocol messages become typed failures; sink faults are contained.</p></div>
+            <div class="guarantee"><span>02</span><h3>Always keeps working</h3><p>A failed session releases only its resources. A new capture starts normally; startup and drain are bounded by timeouts.</p></div>
+            <div class="guarantee"><span>03</span><h3>Action faults don't halt</h3><p>Sink, worker and worklet faults are reported, buffers recycled, and cleanup/ownership drain still completes.</p></div>
+            <div class="guarantee"><span>04</span><h3>Atomic</h3><p>Failed setup or stop closes only that session's resources and never ends a borrowed track; frames carry whole samples with exact offsets.</p></div>
+            <div class="guarantee"><span>05</span><h3>Idempotent</h3><p>Repeated <code>stop()</code> returns the same promise; <code>dispose()</code>, cleanup and frame recycling are safe to repeat.</p></div>
+            <div class="guarantee"><span>06</span><h3>One step at a time</h3><p>Frames are sequenced with contiguous offsets; an input gap is refused as a protocol failure; stop drains one final tail.</p></div>
+          </div>
+        </article>
+      </section>
+
+      <section class="board">
+        <article class="card wide">
+          <header>
+            <p class="eyebrow">Frame log</p>
+            <h2>What the sink received</h2>
+            <p>Newest first. The final partial frame is the one Stop &amp; drain produces.</p>
+          </header>
+          <div class="table-scroll">
+            <table class="data-table" id="frame-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Offset</th>
+                  <th>Samples</th>
+                  <th>Partial</th>
+                  <th>Bytes</th>
+                  <th>Worker ms</th>
+                </tr>
+              </thead>
+              <tbody id="frame-rows">
+                <tr><td colspan="6" class="empty-row">No frames yet. Press Start to capture audio.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+        <article class="card">
+          <header>
+            <p class="eyebrow">Event log</p>
+            <h2>Every message, in order</h2>
+          </header>
+          <ol id="event-log" class="log">
+            <li class="log-empty">Events will appear here.</li>
+          </ol>
+        </article>
+      </section>
+
+      <section class="board" id="benchmarks">
+        <article class="card full">
+          <header>
+            <p class="eyebrow">Measured on Node v24.14.0 &middot; win32 x64</p>
+            <h2>Benchmarks</h2>
+            <p>Pure processing paths, not browser audio I/O. Run <code>npm run bench</code> in the Ison repo to reproduce.</p>
+          </header>
+          <table class="data-table">
+            <thead>
+              <tr><th>Benchmark</th><th>Result</th><th>Approx.</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>pcm16ToFloat32</code> (1 s @ 16 kHz)</td><td>9,001 frames/s</td><td>~144M samples/s</td></tr>
+              <tr><td>PCM16 quantize (1M samples)</td><td>56 passes/s</td><td>~18 ns/sample</td></tr>
+              <tr><td>Resample 48 kHz &rarr; 16 kHz (1 s audio)</td><td>127 seconds/s</td><td>~127&times; realtime</td></tr>
+              <tr><td>Frame pool acquire + release</td><td>7,301,679 cycles/s</td><td>~137 ns/cycle</td></tr>
+              <tr><td>Protocol guards (frame + input + reply)</td><td>16,404,469 checks/s</td><td>~61 ns/check</td></tr>
+              <tr><td>Memory: 10,000 frame pools</td><td>1.8 MB heap delta</td><td>~180 B/pool</td></tr>
+            </tbody>
+          </table>
+        </article>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>Zero runtime dependencies. One capture contract: <code>@fhr-den/symlab-ison</code>.</span>
+      <span>
+        <a href="https://github.com/fahara02/symlab-ison#readme" target="_blank" rel="noreferrer">Read the guide</a>
+        &middot;
+        <a href="https://www.npmjs.com/package/@fhr-den/symlab-ison" target="_blank" rel="noreferrer">npm</a>
+        &middot;
+        <a href="https://github.com/fahara02/Symlab" target="_blank" rel="noreferrer">Symlab</a>
+      </span>
+    </footer>
+  </body>
+</html>

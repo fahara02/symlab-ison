@@ -83,6 +83,7 @@ export default tseslint.config(
       "output/**",
       "benchmarks/**",
       "example/**",
+      "site/**",
       "integration/**",
       "assets/**",
       "test/**/*.mjs",
