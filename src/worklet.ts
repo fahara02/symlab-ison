@@ -74,4 +74,4 @@ class IsonTap extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor("ison-pcm-capture", IsonTap);
+registerProcessor("symlab-ison-capture", IsonTap);

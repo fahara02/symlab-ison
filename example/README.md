@@ -1,6 +1,6 @@
 # Ison example — native-rate capture → local processing pipeline
 
-A complete, robust voice pipeline built on **ison-pcm 1.1.1**: browser capture at the
+A complete, robust voice pipeline built on **symlab-ison 1.1.1**: browser capture at the
 native 16 kHz graph (device-rate fallback), 20 ms PCM16 frames, server-side continuity
 checks, **local ASR by default** (faster-whisper + Silero VAD — the same local-first
 pattern the Hermes research found across local voice agents), and optional cloud ASR
@@ -25,7 +25,7 @@ mic → getUserMedia → Ison prepareCapture()/start()          [browser, native
   Cloud comparison picks the defaults found in the surveys: ElevenLabs `scribe_v2`,
   Alibaba `qwen3-asr-flash`, OpenRouter audio via `google/gemini-2.5-flash`.
 - **Adversarial review** (`../private/review/ison-1.1.0-adversarial-review.md`): findings
-  F1/F2 were fixed in ison-pcm **1.1.1** (commit `61111bd`) before this pipeline was built —
+  F1/F2 were fixed in symlab-ison **1.1.1** (commit `61111bd`) before this pipeline was built —
   failed preparations now surface the load error instead of silently reloading, and a
   fatal worker fault settles an external sink within a bounded 250 ms grace instead of
   the full 5 s drain timeout. 15/15 library tests pass.

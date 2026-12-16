@@ -1,6 +1,6 @@
-import { pcm16ToFloat32, startCapture } from "ison-pcm";
-import workerUrl from "ison-pcm/worker.js?worker&url";
-import workletUrl from "ison-pcm/worklet.js?url&no-inline";
+import { pcm16ToFloat32, startCapture } from "symlab-ison";
+import workerUrl from "symlab-ison/worker.js?worker&url";
+import workletUrl from "symlab-ison/worklet.js?url&no-inline";
 import { openMicrophone, readAudioStream, type CaptureClose, type ReadCaptureStream } from "./liveDictation";
 
 export const readPilotAudioStream: ReadCaptureStream = async (stream, onFrame, onSourceLost) => {

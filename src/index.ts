@@ -231,7 +231,7 @@ async function startSession(track: MediaStreamTrack, options: CaptureOptions, pr
       Promise.all([graph.resume(), resources.ready]),
       startupTimeout,
     ]);
-    tap = new AudioWorkletNode(graph, "ison-pcm-capture", {
+    tap = new AudioWorkletNode(graph, "symlab-ison-capture", {
       numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit",
       channelInterpretation: "speakers",
     });

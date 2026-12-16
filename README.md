@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="Symlab Ison" width="220" />
+</p>
+
 # Ison PCM
 
 Ison captures a caller-owned browser audio track as 16 kHz mono signed 16-bit little-endian PCM. The AudioWorklet sends pooled buffers directly to a dedicated Worker for PCM framing and, when needed, stateful resampling. Capture uses 20 ms frames by default. Set `frameMs: 10` to compare finer frames.
@@ -5,9 +9,9 @@ Ison captures a caller-owned browser audio track as 16 kHz mono signed 16-bit li
 ## Use the package
 
 ```ts
-import { startCapture } from "ison-pcm";
-import workerUrl from "ison-pcm/worker.js?worker&url";
-import workletUrl from "ison-pcm/worklet.js?url";
+import { startCapture } from "symlab-ison";
+import workerUrl from "symlab-ison/worker.js?worker&url";
+import workletUrl from "symlab-ison/worklet.js?url";
 
 const capture = await startCapture(track, {
   workerUrl,
