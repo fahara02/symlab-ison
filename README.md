@@ -9,9 +9,9 @@ Ison captures a caller-owned browser audio track as 16 kHz mono signed 16-bit li
 ## Use the package
 
 ```ts
-import { startCapture } from "symlab-ison";
-import workerUrl from "symlab-ison/worker.js?worker&url";
-import workletUrl from "symlab-ison/worklet.js?url";
+import { startCapture } from "@fhr-den/symlab-ison";
+import workerUrl from "@fhr-den/symlab-ison/worker.js?worker&url";
+import workletUrl from "@fhr-den/symlab-ison/worklet.js?url";
 
 const capture = await startCapture(track, {
   workerUrl,
