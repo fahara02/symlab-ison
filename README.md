@@ -111,6 +111,21 @@ npm run bench
 
 `npm run check` runs build, typecheck, lint, import-layer check, format check and the full test suite. `npm run bench` runs the portable micro-benchmarks in `benchmarks/` for PCM16 conversion, resampling, frame-pool recycling and protocol guards. `npm pack --dry-run` verifies the published tarball.
 
+## Benchmarks
+
+Measured on Node `v24.14.0` (`win32 x64`) with `npm run bench`:
+
+| Benchmark                               |              Result |         Approx. |
+| --------------------------------------- | ------------------: | --------------: |
+| `pcm16ToFloat32` (1 s @ 16 kHz)         |      9,001 frames/s | ~144M samples/s |
+| PCM16 quantize (1M samples)             |         56 passes/s |   ~18 ns/sample |
+| Resample 48 kHz → 16 kHz (1 s audio)    |       127 seconds/s |  ~127× realtime |
+| Frame pool acquire + release            |  7,301,679 cycles/s |   ~137 ns/cycle |
+| Protocol guards (frame + input + reply) | 16,404,469 checks/s |    ~61 ns/check |
+| Memory: 10,000 frame pools              |   1.8 MB heap delta |     ~180 B/pool |
+
+These measure pure processing paths (PCM, resampling, pooling and guards), not browser AudioWorklet/Worker messaging. Single-run numbers vary with host load.
+
 ## License
 
 MIT © fahara02. See [LICENSE](./LICENSE).
