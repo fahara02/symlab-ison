@@ -51,6 +51,20 @@ For a page that is likely to record, call `prepareCapture({ workerUrl, workletUr
 
 Read frame buffers synchronously. Copy the valid prefix if retaining bytes after the callback. For a sink on another Worker, pass its `MessagePort` as `sink` in place of `onEvent` and call `consumeCapture(port, handler)` on that Worker. Use `capture.done` to observe a fatal error before Stop. A stalled receiver exhausts a bounded buffer and gets a terminal error with the first undelivered output offset. A fatal error settles the session once the terminal error event reaches the sink; an external `sink` port does not need to reply, and the session still settles within a short bounded grace if it never does. Stop drains the partial frame and waits for the sink to acknowledge it. The caller continues to own the track.
 
+## The six guarantees
+
+Every Symlab library keeps the same six guarantees. Each guarantee has its own attack-test file in
+[test/guarantees/](test/guarantees).
+
+| Guarantee                    | Promise                                                                                                                         | How Ison keeps it                                                                                                                                     | Tests                              |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| **Nothing throws**           | A failure is reported through the library's typed error/result channel; an unexpected fault never escapes as an uncaught crash. | setup/start failures reject with branded `IsonError`; protocol guards turn malformed messages into typed failures; sink callback faults are contained | `nothing-throws.test.mjs`          |
+| **Always keeps working**     | After any contained fault the next operation runs normally; pending work is not stranded and nothing waits for ever.            | a failed session settles and releases only its own resources; a later capture starts normally; timeouts bound startup and drain                       | `keeps-working.test.mjs`           |
+| **Action faults don't halt** | A failing action, listener or callback is reported, and the surrounding step, stream or cleanup still completes.                | sink, worker and worklet faults are reported, frame buffers recycled, and cleanup/ownership drain still completes                                     | `action-faults-dont-halt.test.mjs` |
+| **Atomic**                   | Refused or failed work changes nothing shared and never exposes a half-finished result.                                         | failed setup/stop closes only that session's resources and never ends a borrowed track; frames carry whole samples with exact offsets                 | `atomic.test.mjs`                  |
+| **Idempotent**               | Repeating a request, flush, stop or cleanup has the same effect as doing it once; safe-to-repeat work runs once.                | repeated `stop()` returns the same promise; `dispose()`, cleanup and buffer recycling are safe to repeat and settle once                              | `idempotent.test.mjs`              |
+| **One step at a time**       | Operations run in order and complete before the next starts; snapshots never show half a step.                                  | frames are sequenced with contiguous offsets; an input gap is refused as a protocol failure; stop drains exactly one final tail                       | `one-step-at-a-time.test.mjs`      |
+
 ## Architecture
 
 The source is divided into small layers in `src/`. Imports go downwards only:
@@ -92,9 +106,10 @@ npm install
 npm run build
 npm test
 npm run check
+npm run bench
 ```
 
-`npm run check` runs build, typecheck, lint, import-layer check, format check and the full test suite. `npm pack --dry-run` verifies the published tarball.
+`npm run check` runs build, typecheck, lint, import-layer check, format check and the full test suite. `npm run bench` runs the portable micro-benchmarks in `benchmarks/` for PCM16 conversion, resampling, frame-pool recycling and protocol guards. `npm pack --dry-run` verifies the published tarball.
 
 ## License
 

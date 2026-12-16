@@ -81,6 +81,7 @@ export default tseslint.config(
       "**/node_modules/**",
       "dist/**",
       "output/**",
+      "benchmarks/**",
       "example/**",
       "integration/**",
       "assets/**",
