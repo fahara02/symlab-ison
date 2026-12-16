@@ -76,7 +76,7 @@ export function renderReport(report, jsonName) {
   ];
   if (recorded.length) {
     lines.push(
-      `## recorded subset (full-sentence recordings — the meaningful accuracy signal)`,
+      `## Recorded subset (full-sentence recordings — the meaningful accuracy signal)`,
       ``,
       `| Provider | n | WER | WER-ITN | Latency (s) | RTF |`,
       `| --- | --- | --- | --- | --- | --- |`,

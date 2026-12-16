@@ -12,12 +12,12 @@ import { localWhisper } from "./lib/asr-local.mjs";
 import { elevenlabs, dashscope, openrouter } from "./lib/asr-cloud.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const root = join(here, ".."); // E:\Ison — serve dist/ for the browser import
+const root = join(here, ".."); // repository root — serve dist/ for the browser import
 const args = process.argv.slice(2);
 const flag = name => args.includes(name);
 const opt = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback; };
 
-const env = await loadEnv(opt("--env", process.env.SYMLAB_ENV ?? "./voices/.env"));
+const env = await loadEnv(opt("--env", process.env.SYMLAB_ENV ?? join(here, ".env")));
 const keys = credentials(env);
 const alibaba = await resolveAlibaba(env);
 const port = Number(opt("--port", "8787"));
@@ -25,7 +25,7 @@ const model = opt("--model", "small");
 const device = opt("--device", "cpu");
 const compute = opt("--compute", device === "cuda" ? "int8_float16" : "int8");
 const cloud = flag("--cloud");
-const voices = opt("--voices", "./voices/data/voice-benchmark");
+const voices = opt("--voices", process.env.SYMLAB_VOICES ?? join(here, "voices"));
 const results = join(here, "results");
 await mkdir(results, { recursive: true });
 

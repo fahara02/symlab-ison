@@ -19,7 +19,7 @@ const opt = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? 
 const port = Number(opt("--port", "8787"));
 // English-first: prefer corpus/en (bench/corpus.mjs), fall back to the raw voices dir.
 const corpusEn = join(here, "..", "corpus", "en");
-const voices = opt("--voices", existsSync(corpusEn) ? corpusEn : "./voices/data/voice-benchmark");
+const voices = opt("--voices", existsSync(corpusEn) ? corpusEn : join(here, "..", "voices"));
 
 const names = (await readdir(voices)).filter(name => name.endsWith(".json")).sort();
 const meta = JSON.parse(await readFile(join(voices, names[0]), "utf8"));

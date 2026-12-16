@@ -37,5 +37,5 @@ const reportName = lang === "all" ? `report-${modelTag}.md` : `report-${lang}-${
 await writeFile(join(results, reportName), renderReport(report, basename(file)));
 const pct = value => value == null ? "—" : `${(value * 100).toFixed(1)}%`;
 console.log(`rescored: ${basename(file)}`);
-for (const s of summary) console.log(`  ${s.provider}: WER ${pct(s.wer)} · WER-ITN ${pct(s.werItn)} (recorded: ${pct(s.byGroup?.recorded?.werItn)})`);
+for (const s of summary) console.log(`  ${s.provider}: WER ${pct(s.wer)} · WER-ITN ${pct(s.werItn)} (Recorded: ${pct(s.byGroup?.recorded?.werItn)})`);
 console.log(`report: ${join(results, reportName)}`);

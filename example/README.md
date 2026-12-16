@@ -20,15 +20,14 @@ mic → getUserMedia → Ison prepareCapture()/start()          [browser, native
 
 ## Why this design
 
-- **Research** (`../private/research/hermes/`): local-first stacks converge on
-  faster-whisper `base` + Silero VAD; Hermes' default local ASR is exactly this engine.
-  Cloud comparison picks the defaults found in the surveys: ElevenLabs `scribe_v2`,
+- **Research:** local-first stacks converge on faster-whisper `base` + Silero VAD.
+  Cloud comparison picks the common defaults: ElevenLabs `scribe_v2`,
   Alibaba `qwen3-asr-flash`, OpenRouter audio via `google/gemini-2.5-flash`.
-- **Adversarial review** (`../private/review/ison-1.1.0-adversarial-review.md`): findings
-  F1/F2 were fixed in @fhr-den/symlab-ison **1.1.1** (commit `61111bd`) before this pipeline was built —
-  failed preparations now surface the load error instead of silently reloading, and a
-  fatal worker fault settles an external sink within a bounded 250 ms grace instead of
-  the full 5 s drain timeout. 15/15 library tests pass.
+- **Adversarial review:** findings F1/F2 were fixed in @fhr-den/symlab-ison **1.1.1**
+  (commit `61111bd`) before this pipeline was built — failed preparations now surface
+  the load error instead of silently reloading, and a fatal worker fault settles an
+  external sink within a bounded 250 ms grace instead of the full 5 s drain timeout.
+  15/15 library tests pass.
 - **Native speed**: the first-choice graph is 16 kHz (no resampling); the page reports
   `contextRate` so a device-rate fallback is visible, not silent.
 
@@ -50,7 +49,8 @@ npm install
 # 3. Optional: Indian English samples (VOA pronunciation guide, public domain)
 node bench/samples.mjs
 
-# 4. Build the language-split corpus (corpus/en, corpus/bn) from recorded + samples
+# 4. Optional: place local recordings in example/voices (or pass --voices DIR),
+#    then build the language-split corpus (corpus/en, corpus/bn)
 node bench/corpus.mjs
 ```
 
@@ -84,13 +84,12 @@ node bench/rescore.mjs          # recompute accuracy metrics from saved transcri
 node bench/smoke.mjs            # end-to-end WS smoke test against a running server
 ```
 
-Credentials are read from `.\voices\.env` (override with `--env` or `SYMLAB_ENV`):
-`OPENROUTER_API_KEY`, `ELEVENLABS_API_KEY` (note the spelling in that file),
-`DASHSCOPE_API_KEY` + `DASHSCOPE_BASE_URL`. Values are never logged or committed.
+Credentials are read from `example/.env` (override with `--env` or `SYMLAB_ENV`):
+`OPENROUTER_API_KEY`, `ELEVENLABS_API_KEY`, `DASHSCOPE_API_KEY`, and optional
+`DASHSCOPE_BASE_URL`. Values are never logged or committed.
 
-**Consent:** the recorded recordings are marked `cloudAllowed: false`. They stay local by
-default. The owner explicitly authorized cloud benchmark runs on 2026-12-07; `--cloud`
-is the opt-in switch and the report records the consent basis.
+**Consent:** the recorded clips are marked `cloudAllowed: false`. They stay local by
+default; `--cloud` is the explicit opt-in switch and the report records the consent basis.
 
 ## What gets checked
 
@@ -131,11 +130,11 @@ segment timings; WAV files are gitignored).
 `bench/corpus.mjs` populates two folders; the audio is owner-recorded and gitignored,
 the script is the reproducible source of truth:
 
-- **`corpus/en/` — 6 recordings (English-first focus):** 3 owner-recorded recorded
-  benchmark clips (`.\voices\data\voice-benchmark`, quiet-room and editing conditions,
-  16–22 s, reference scripts + SHA-256 fingerprints) and 3 short Indian English samples
-  downloaded by `bench/samples.mjs` from Wikimedia Commons (Voice of America
-  pronunciation guide, public domain): *Bangaru Laxman*, *Hyderabad*, *Karnataka*.
+- **`corpus/en/` — 6 recordings (English-first focus):** 3 owner-recorded
+  benchmark clips (quiet-room and editing conditions, 16–22 s, reference scripts +
+  SHA-256 fingerprints) and 3 short Indian English samples downloaded by
+  `bench/samples.mjs` from Wikimedia Commons (Voice of America pronunciation guide,
+  public domain): *Bangaru Laxman*, *Hyderabad*, *Karnataka*.
   Reference = the pronounced term; these are accent smoke tests, not statistically
   meaningful WER samples.
 - **`corpus/bn/` — 3 Bengali recordings (research case, solved):** stock whisper
@@ -155,7 +154,7 @@ Six English recordings (3 full-sentence recorded + 3 VOA accent terms), real-tim
 paced replay, all four lanes. Full data: `results/report-en-small.md` and
 `results/report-en-base.md`.
 
-| Pipeline | recorded WER-ITN | Latency/clip | RTF | Accent term errors | Offline |
+| Pipeline | Recorded WER-ITN | Latency/clip | RTF | Accent term errors | Offline |
 | --- | --- | --- | --- | --- | --- |
 | **ElevenLabs scribe_v2** | **4.0%** | 2.06 s | 0.11× | **1/6 (best)** | no |
 | Alibaba qwen-audio-3.0-asr-flash | 4.0% | **1.71 s (fastest)** | 0.09× | 2/6 | no |
@@ -181,8 +180,7 @@ paced replay, all four lanes. Full data: `results/report-en-small.md` and
 ## Best Bengali pipeline (checked 7 December 2026)
 
 Three Bengali recordings (17–22 s clean read speech), real-time paced replay.
-Research: `private/research/hermes/bengali-asr-research.md` (gitignored). Full
-data: `results/report-bn-small.md` (cloud baseline) and
+Full data: `results/report-bn-small.md` (cloud baseline) and
 `results/report-bn-SayedShaun-bengali-whisper-medium-ct2.md`. **Read CER first
 for Bengali** — word-boundary inconsistency inflates WER.
 
@@ -221,23 +219,11 @@ for Bengali** — word-boundary inconsistency inflates WER.
   revealed by `bl speech recognize --dry-run --verbose`. The OpenAI-compatible
   `qwen3-asr-flash` route (<https://docs.bailian.console.aliyun.com/zh/model-studio/qwen-asr-api-reference>)
   is kept as the fallback for public DashScope keys.
-- **Alibaba credential hunt (7 Dec 2026):**
-  - `.\voices\.env` `DASHSCOPE_API_KEY` / `DASHSCOPE_API_KEY` (`[redacted]`, 115 ch):
-    **revoked** — 401 on the token-plan endpoint and both public DashScope endpoints,
-    even for its configured chat model.
-  - `E:\Projects\private-env\.env.local-keys` `DASHSCOPE_API_KEY` (`[redacted]`, also in
-    local-local `.env.ai.env`): **authenticates** on dashscope-intl, but every audio
-    model returns 403 `insufficient_quota` — the account is in "use free tier only"
-    mode with the free ASR quota exhausted. Needs a console/billing action to revive.
-  - local-local `.env` `ALIBABA_MAAS_TOKEN` (280 ch): **invalid** (401).
-  - **Working:** the `bl` CLI's active token-plan profile (`~/.bailian/config.json`,
-    `[redacted]`, 114 ch) with `qwen-audio-3.0-asr-flash`. The pipeline resolves this
-    automatically (`resolveAlibaba()` in `lib/env.mjs`); `node bench/probe.mjs` verifies.
+- **Alibaba credentials:** the pipeline uses the active `bl` CLI token-plan profile
+  (`~/.bailian/config.json`) when present; otherwise it falls back to
+  `DASHSCOPE_API_KEY` / `DASHSCOPE_BASE_URL` from `.env` on the OpenAI-compatible route.
+  `resolveAlibaba()` in `lib/env.mjs` handles both; `node bench/probe.mjs` verifies.
 - OpenRouter audio: <https://openrouter.ai/docs/guides/overview/multimodal/audio>
   (Responses API, `input_audio` base64 + `format`). Default route `google/gemini-3.5-flash-lite` —
   `google/gemini-2.5-flash` was retired from OpenRouter (verified against the live model list, 7 Dec 2026).
-- **Alibaba credential status (7 Dec 2026):** resolved — the pipeline uses the `bl` CLI
-  token-plan profile (see the credential hunt under API sources). The recorded `.env` key
-  is revoked and the local/private-env `[redacted]` key has exhausted its free ASR quota.
 - faster-whisper: <https://github.com/SYSTRAN/faster-whisper> (CTranslate2, Silero VAD filter).
-- Hermes voice stack evidence: `../private/research/hermes/hermes-voice-agent-research.md`.

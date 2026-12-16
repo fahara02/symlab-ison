@@ -12,7 +12,7 @@ WER-ITN scores after digit→word normalization (fair to providers that emit "23
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | local-faster-whisper | 3 | 98.9% | 98.9% | 98.6% | 40.33 | 2.09× | 0 |
 
-## recorded subset (full-sentence recordings — the meaningful accuracy signal)
+## Recorded subset (full-sentence recordings — the meaningful accuracy signal)
 
 | Provider | n | WER | WER-ITN | Latency (s) | RTF |
 | --- | --- | --- | --- | --- | --- |
