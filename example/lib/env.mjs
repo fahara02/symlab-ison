@@ -24,9 +24,9 @@ export async function loadEnv(path) {
 export function credentials(env) {
   return {
     openrouter: env.OPENROUTER_API_KEY || "",
-    elevenlabs: env.ELEVENLABS_API_KEY || "",
-    dashscope: env.DASHSCOPE_API_KEY || "",
-    dashscopeBaseUrl: env.DASHSCOPE_BASE_URL || "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    elevenlabs: env.ELEVENLABS_API_KEY || env.ELEVENLAB_API_KEY || "",
+    dashscope: env.DASHSCOPE_API_KEY || env.QWEN_API_KEY || "",
+    dashscopeBaseUrl: env.DASHSCOPE_BASE_URL || env.QWEN_BASE_URL || "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
   };
 }
 

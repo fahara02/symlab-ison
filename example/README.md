@@ -85,8 +85,9 @@ node bench/smoke.mjs            # end-to-end WS smoke test against a running ser
 ```
 
 Credentials are read from `example/.env` (override with `--env` or `SYMLAB_ENV`):
-`OPENROUTER_API_KEY`, `ELEVENLABS_API_KEY`, `DASHSCOPE_API_KEY`, and optional
-`DASHSCOPE_BASE_URL`. Values are never logged or committed.
+`OPENROUTER_API_KEY`, `ELEVENLABS_API_KEY` (or `ELEVENLAB_API_KEY`),
+`DASHSCOPE_API_KEY` (or `QWEN_API_KEY`), and optional
+`DASHSCOPE_BASE_URL` (or `QWEN_BASE_URL`). Values are never logged or committed.
 
 **Consent:** the recorded clips are marked `cloudAllowed: false`. They stay local by
 default; `--cloud` is the explicit opt-in switch and the report records the consent basis.
