@@ -15,10 +15,15 @@ export async function startBenchmarkServer({ site, voices, results }) {
   const port = Number(process.env.ISON_PORT ?? 47323);
   const origin = `http://${host}:${port}`;
   const headers = JSON.parse(await readFile(join(site, "headers.json"), "utf8"));
-  const waveFiles = (await readdir(voices)).filter(file => extname(file) === ".wav").sort();
+  const waveFiles = (await readdir(voices)).filter((file) => extname(file) === ".wav").sort();
   if (!waveFiles.length) throw new Error("No benchmark WAV files");
-  const fingerprints = await Promise.all(waveFiles.map(async file =>
-    createHash("sha256").update(await readFile(join(voices, file))).digest("hex")));
+  const fingerprints = await Promise.all(
+    waveFiles.map(async (file) =>
+      createHash("sha256")
+        .update(await readFile(join(voices, file)))
+        .digest("hex"),
+    ),
+  );
   await mkdir(results, { recursive: true });
   let run = 0;
 

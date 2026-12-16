@@ -6,7 +6,7 @@ import { pcm16, pcm16ToFloat32 } from "../dist/pcm.js";
 function convert(rate, values, sizes) {
   const converter = new StreamingResampler(rate);
   const result = [];
-  const emit = sample => result.push(sample);
+  const emit = (sample) => result.push(sample);
   for (let offset = 0, block = 0; offset < values.length; block++) {
     const size = sizes[block % sizes.length];
     converter.push(values.subarray(offset, offset + size), emit);
@@ -22,13 +22,13 @@ for (const rate of [44_100, 48_000]) {
     const input = Float32Array.from({ length: rate + 811 }, (_, i) => Math.sin(i * 0.137));
     const oneBlock = convert(rate, input, [input.length]);
     const fragmented = convert(rate, input, [128, 3, 251, 2048]);
-    assert.equal(fragmented.length, Math.floor(input.length * 16_000 / rate));
+    assert.equal(fragmented.length, Math.floor((input.length * 16_000) / rate));
     assert.deepEqual(fragmented, oneBlock);
   });
 
   test(`${rate} Hz conversion rejects 11 kHz and preserves speech-band audio`, () => {
     function rms(hz) {
-      const input = Float32Array.from({ length: rate }, (_, i) => Math.sin(2 * Math.PI * hz * i / rate));
+      const input = Float32Array.from({ length: rate }, (_, i) => Math.sin((2 * Math.PI * hz * i) / rate));
       const result = convert(rate, input, [128]).slice(160, -160);
       return Math.sqrt(result.reduce((sum, value) => sum + value * value, 0) / result.length);
     }
