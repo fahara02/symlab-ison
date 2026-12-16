@@ -96,9 +96,6 @@ npm run check
 
 `npm run check` runs build, typecheck, lint, import-layer check, format check and the full test suite. `npm pack --dry-run` verifies the published tarball.
 
-## Internal notes
+## License
 
-- [recorded integration and internal benchmark notes](./docs/internal/recorded-integration.md)
-- [Implementation plan](./ison_plan.md)
-- [Measured replay results](./benchmark-results.md)
-- [Remote STT PCM research](./remote-stt-pcm-research.md)
+MIT © fahara02. See [LICENSE](./LICENSE).
