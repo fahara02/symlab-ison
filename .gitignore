@@ -3,3 +3,4 @@ dist/
 output/
 private/
 *.tgz
+integration/recorded/
