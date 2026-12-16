@@ -61,7 +61,12 @@ test("consumeCapture rejects malformed events and async sinks without crashing t
   });
   const stopMalformed = consumeCapture(malformed.port1, () => undefined);
   malformed.port2.postMessage({ type: "frame" });
-  assert.deepEqual(await malformedReply, { type: "error", message: "Ison received a malformed capture event" });
+  assert.deepEqual(await malformedReply, {
+    type: "error",
+    code: "PROTOCOL",
+    message: "Ison received a malformed capture event",
+    sampleOffset: 0,
+  });
   stopMalformed();
   malformed.port2.close();
 
@@ -86,12 +91,15 @@ test("consumeCapture rejects malformed events and async sinks without crashing t
       firstSampleAtMs: 0,
       captureReadyAtMs: 0,
       workerAtMs: 0,
+      buffered: 1,
     },
     [pcm],
   );
   await reply;
   assert.equal(replies[0].type, "error");
+  assert.equal(replies[0].code, "SINK_FAILED");
   assert.match(replies[0].message, /synchronously/);
+  assert.equal(replies[0].sampleOffset, 0);
   assert.equal(replies[1].type, "recycle");
   stopAsync();
   asyncChannel.port2.close();
@@ -108,12 +116,16 @@ test("protocol guards reject malformed messages and accept valid ones", () => {
     firstSampleAtMs: 0,
     captureReadyAtMs: 0,
     workerAtMs: 0,
+    buffered: 1,
   };
   assert.equal(isCaptureEvent(validFrame), true);
   assert.equal(isCaptureEvent({ ...validFrame, samples: "2" }), false);
   assert.equal(isCaptureEvent({ ...validFrame, pcm: "bytes" }), false);
+  assert.equal(isCaptureEvent({ ...validFrame, buffered: undefined }), false);
   assert.equal(isSinkReply({ type: "recycle", buffer: new ArrayBuffer(4) }), true);
   assert.equal(isSinkReply({ type: "bogus" }), false);
+  assert.equal(isSinkReply({ type: "error", code: "SINK_FAILED", message: "x", sampleOffset: 0 }), true);
+  assert.equal(isSinkReply({ type: "error", message: "x" }), false);
   assert.equal(
     isInputMessage({ type: "input", offset: 0, samples: 2, data: new ArrayBuffer(8), firstAtMs: 0, readyAtMs: 0 }),
     true,
@@ -125,9 +137,13 @@ test("protocol guards reject malformed messages and accept valid ones", () => {
   assert.equal(isInputMessage({ type: "track", state: "muted" }), true);
   assert.equal(isInputMessage({ type: "track", state: "lost" }), false);
   assert.equal(isWorkerToOwner("ready"), true);
-  assert.equal(isWorkerToOwner({ fault: "x" }), true);
+  assert.equal(isWorkerToOwner({ fault: "x" }), false);
+  assert.equal(isWorkerToOwner({ fault: { code: "PROTOCOL", message: "x", sampleOffset: 0 } }), true);
   assert.equal(isWorkerToOwner({ error: 3 }), false);
+  assert.equal(isCaptureEvent({ type: "context", state: "suspended" }), true);
+  assert.equal(isCaptureEvent({ type: "context", state: "closed" }), false);
   assert.equal(isWorkletSetup({ input: { postMessage() {} }, inputSamples: 128, inputSlots: 2 }), true);
+  assert.equal(isWorkletSetup({ input: { postMessage() {} }, inputSamples: 128, inputSlots: 2, version: 999 }), false);
   assert.equal(isWorkletSetup({ input: {}, inputSamples: 128, inputSlots: 2 }), false);
   assert.equal(isWorkerSetup({ input: {}, output: {} }), false);
 });
@@ -144,7 +160,9 @@ test("the Worker rejects malformed input with a typed protocol failure", { timeo
     firstAtMs: 0,
     readyAtMs: 0,
   });
-  assert.deepEqual(await fault, [{ fault: "Ison invalid input message" }]);
+  assert.deepEqual(await fault, [
+    { fault: { code: "PROTOCOL", message: "Ison invalid input message", sampleOffset: 0 } },
+  ]);
 });
 
 test("a bad worker setup message is reported without starting capture", { timeout: 4000 }, async (t) => {
@@ -159,7 +177,9 @@ test("a bad worker setup message is reported without starting capture", { timeou
   assert.deepEqual(await reply, ["loaded"]);
   const invalid = once(worker, "message");
   worker.postMessage({ inputRate: 16_000 });
-  assert.deepEqual(await invalid, [{ error: "Ison invalid worker setup" }]);
+  assert.deepEqual(await invalid, [
+    { error: { code: "PROTOCOL", message: "Ison invalid worker setup", sampleOffset: 0 } },
+  ]);
 });
 
 test("worker fatal failure settles with the terminal error and preserves offset", { timeout: 4000 }, async (t) => {
@@ -170,6 +190,7 @@ test("worker fatal failure settles with the terminal error and preserves offset"
   await events.waitFor((items) => items.some((item) => item.type === "error"));
   const error = events.events.at(-1);
   assert.equal(error.type, "error");
+  assert.equal(error.code, "BUFFER_EXHAUSTED");
   assert.equal(error.message, "Ison output buffer exhausted");
   assert.equal(error.sampleOffset, 320);
 });

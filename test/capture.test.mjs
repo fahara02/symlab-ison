@@ -5,12 +5,16 @@ import { runInNewContext } from "node:vm";
 import { MessageChannel, Worker as ThreadWorker } from "node:worker_threads";
 import { prepareCapture, startCapture } from "../dist/index.js";
 
-const tapSource = (await readFile(new URL("../dist/worklet.js", import.meta.url), "utf8")).replace(
-  /\bexport\s*\{\s*\};?/,
+const protocolSource = (await readFile(new URL("../dist/protocol.js", import.meta.url), "utf8")).replace(
+  /^export\s+/gm,
   "",
 );
+const workletSource = (await readFile(new URL("../dist/worklet.js", import.meta.url), "utf8"))
+  .replace(/^import[^;]*;\s*$/gm, "")
+  .replace(/\bexport\s*\{\s*\};?/g, "");
+const tapSource = `${protocolSource}\n${workletSource}`;
 
-function audioHost(t, rejectNative = false, failWorklet = false) {
+function audioHost(t, rejectNative = false, failWorklet = false, workletDate = Date) {
   const track = Object.assign(new EventTarget(), {
     kind: "audio",
     readyState: "live",
@@ -21,9 +25,11 @@ function audioHost(t, rejectNative = false, failWorklet = false) {
   });
   const contexts = [],
     workers = [];
-  class AudioContext {
+  class AudioContext extends EventTarget {
     constructor(options) {
+      super();
       this.sampleRate = options?.sampleRate ?? 48_000;
+      this.state = "running";
       this.closeCount = 0;
       this.resumeCount = 0;
       this.audioWorklet = {
@@ -63,7 +69,7 @@ function audioHost(t, rejectNative = false, failWorklet = false) {
       }
       runInNewContext(tapSource, {
         AudioWorkletProcessor,
-        Date,
+        Date: workletDate,
         Float32Array,
         registerProcessor: (registeredName, Processor) => {
           assert.equal(registeredName, name);
@@ -181,6 +187,14 @@ function eventsFor(track) {
   return { events, started };
 }
 
+async function waitUntil(predicate, timeoutMs = 1500) {
+  const started = Date.now();
+  while (!predicate()) {
+    if (Date.now() - started > timeoutMs) throw new Error("timed out waiting for capture event");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 test(
   "Start and repeated Stop drain the real Worklet and Worker and leave a borrowed track live",
   { timeout: 4000 },
@@ -207,7 +221,7 @@ test(
           [320, 64, true],
         ],
       );
-      assert.equal(new DataView(events[1].pcm).getInt16(0, true), 8191);
+      assert.equal(new DataView(events[1].pcm).getInt16(0, true), 8192);
       assert.equal(events[2].samples, 384);
     }
   },
@@ -284,9 +298,161 @@ test("A fatal worker error settles an external sink promptly without a reply", {
     (e) => e,
   );
   assert.match(error.message, /buffer exhausted/);
+  assert.equal(error.code, "BUFFER_EXHAUSTED");
+  assert.equal(error.sampleOffset, 640);
   assert.ok(performance.now() - began < 1500, "Fault must not wait for the drain timeout");
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(events.at(-1).type, "error");
+  assert.equal(events.at(-1).code, "BUFFER_EXHAUSTED");
   assert.equal(events.at(-1).message, error.message);
+  assert.equal(events.at(-1).sampleOffset, 640);
   output.port1.close();
+});
+
+test("A suspended context reports pause and recovery and resumes only once per pause", { timeout: 4000 }, async (t) => {
+  const host = audioHost(t);
+  const events = [];
+  const capture = await startCapture(host.track, {
+    timeoutMs: 2000,
+    onEvent(event) {
+      events.push(event);
+    },
+  });
+  const context = host.contexts[0];
+  assert.equal(context.resumeCount, 1);
+  context.state = "suspended";
+  context.dispatchEvent(new Event("statechange"));
+  context.dispatchEvent(new Event("statechange"));
+  await waitUntil(() => events.some((event) => event.type === "context"));
+  assert.equal(context.resumeCount, 2);
+  const paused = events.filter((event) => event.type === "context");
+  assert.deepEqual(paused, [{ type: "context", state: "suspended" }]);
+  context.state = "running";
+  context.dispatchEvent(new Event("statechange"));
+  await waitUntil(() => events.some((event) => event.type === "context" && event.state === "running"));
+  assert.deepEqual(
+    events.filter((event) => event.type === "context"),
+    [
+      { type: "context", state: "suspended" },
+      { type: "context", state: "running" },
+    ],
+  );
+  await capture.stop();
+});
+
+test("An interrupted context also pauses once, resumes once and reports recovery", { timeout: 4000 }, async (t) => {
+  const host = audioHost(t);
+  const events = [];
+  const capture = await startCapture(host.track, {
+    timeoutMs: 2000,
+    onEvent(event) {
+      events.push(event);
+    },
+  });
+  const context = host.contexts[0];
+  context.state = "interrupted";
+  context.dispatchEvent(new Event("statechange"));
+  await waitUntil(() => events.some((event) => event.type === "context" && event.state === "interrupted"));
+  assert.equal(context.resumeCount, 2);
+  context.state = "running";
+  context.dispatchEvent(new Event("statechange"));
+  await waitUntil(() => events.some((event) => event.type === "context" && event.state === "running"));
+  assert.deepEqual(
+    events.filter((event) => event.type === "context"),
+    [
+      { type: "context", state: "interrupted" },
+      { type: "context", state: "running" },
+    ],
+  );
+  await capture.stop();
+});
+
+test("A TypeError thrown by onEvent rejects done with SINK_FAILED, offset and cause", { timeout: 4000 }, async (t) => {
+  const host = audioHost(t);
+  const original = new TypeError("caller onEvent bug");
+  const events = [];
+  const capture = await startCapture(host.track, {
+    timeoutMs: 2000,
+    onEvent(event) {
+      if (event.type === "frame") throw original;
+      events.push(event);
+    },
+  });
+  host.renderBlocks(3);
+  const error = await capture.done.then(
+    () => {
+      throw new Error("Expected a fatal rejection");
+    },
+    (reason) => reason,
+  );
+  assert.equal(error.code, "SINK_FAILED");
+  assert.equal(error.sampleOffset, 0);
+  assert.equal(error.cause, original);
+  await waitUntil(() => events.some((event) => event.type === "error"));
+  const terminal = events.find((event) => event.type === "error");
+  assert.equal(terminal.code, "SINK_FAILED");
+  assert.equal(terminal.sampleOffset, 0);
+});
+
+test("An async onEvent rejects done with SINK_FAILED and its offset", { timeout: 4000 }, async (t) => {
+  const host = audioHost(t);
+  const capture = await startCapture(host.track, {
+    timeoutMs: 2000,
+    async onEvent() {
+      await Promise.resolve();
+    },
+  });
+  host.renderBlocks(3);
+  const error = await capture.done.then(
+    () => {
+      throw new Error("Expected a fatal rejection");
+    },
+    (reason) => reason,
+  );
+  assert.equal(error.code, "SINK_FAILED");
+  assert.equal(error.sampleOffset, 0);
+  assert.match(error.message, /synchronously/);
+  assert.ok(error.cause instanceof Error);
+  assert.match(error.cause.message, /synchronously/);
+});
+
+test("Frame timestamps use the worklet sample clock when Date.now jumps back an hour", { timeout: 4000 }, async (t) => {
+  let now = 1_000_000;
+  const workletDate = {
+    now() {
+      return now;
+    },
+  };
+  const host = audioHost(t, false, false, workletDate);
+  const frames = [];
+  const capture = await startCapture(host.track, {
+    timeoutMs: 2000,
+    onEvent(event) {
+      if (event.type !== "frame") return;
+      frames.push({
+        first: event.firstSampleAtMs,
+        ready: event.captureReadyAtMs,
+        worker: event.workerAtMs,
+      });
+    },
+  });
+  // 128 samples at 16 kHz take 8 ms.
+  const render = (blocks) => {
+    for (let block = 0; block < blocks; block++) {
+      host.renderBlocks(1);
+      now += 8;
+    }
+  };
+  render(5);
+  await waitUntil(() => frames.length >= 1);
+  now -= 3_600_000;
+  render(20);
+  await capture.stop();
+  assert.ok(frames.length >= 3);
+  for (let index = 1; index < frames.length; index++) {
+    assert.ok(frames[index].first > frames[index - 1].first, "firstSampleAtMs must rise");
+    assert.ok(frames[index].ready >= frames[index - 1].ready, "captureReadyAtMs must rise");
+    assert.ok(frames[index].worker >= frames[index - 1].worker, "workerAtMs must rise");
+  }
+  assert.ok(frames.at(-1).first - frames[0].first < 5_000, "sample timestamps must not jump with Date.now");
 });

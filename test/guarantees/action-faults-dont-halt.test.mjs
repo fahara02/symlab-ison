@@ -14,6 +14,7 @@ function frameMessage(pcm, sequence = 0) {
     firstSampleAtMs: 0,
     captureReadyAtMs: 0,
     workerAtMs: 0,
+    buffered: 1,
   };
 }
 
@@ -38,7 +39,11 @@ test("a throwing sink callback is reported, its frame is recycled, and later fra
   channel.port2.postMessage(frameMessage(second, 1), [second]);
   await done;
   assert.deepEqual(processed, [0, 1]);
-  assert.equal(replies.filter((reply) => reply.type === "error").length, 1);
+  const errors = replies.filter((reply) => reply.type === "error");
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].code, "SINK_FAILED");
+  assert.equal(errors[0].message, "sink exploded");
+  assert.equal(errors[0].sampleOffset, 0);
   assert.equal(replies.filter((reply) => reply.type === "recycle").length, 2);
   stop();
   channel.port2.close();
@@ -58,7 +63,9 @@ test("an async sink callback is reported and its buffer is recycled without thro
   channel.port2.postMessage(frameMessage(pcm, 0), [pcm]);
   await done;
   assert.equal(replies[0].type, "error");
+  assert.equal(replies[0].code, "SINK_FAILED");
   assert.match(replies[0].message, /synchronously/);
+  assert.equal(replies[0].sampleOffset, 0);
   assert.equal(replies[1].type, "recycle");
   stop();
   channel.port2.close();

@@ -15,7 +15,14 @@ type Expect<T extends true> = T;
 
 export type SampleRateIs16000 = Expect<Equal<typeof sampleRate, 16000>>;
 export type PcmFrameHasPcm = Expect<Equal<PcmFrame["pcm"], ArrayBuffer>>;
+export type PcmFrameHasBuffered = Expect<Equal<PcmFrame["buffered"], number>>;
 export type CaptureEventHasFrame = Expect<Equal<Extract<CaptureEvent, { type: "frame" }>, PcmFrame>>;
+export type CaptureEventHasContext = Expect<
+  Equal<
+    Extract<CaptureEvent, { type: "context" }>,
+    { readonly type: "context"; readonly state: "running" | "suspended" | "interrupted" }
+  >
+>;
 export type ErrorCodeIsTyped = Expect<Equal<IsonError["code"], IsonErrorCode>>;
 export type AssetsContextRate = Expect<Equal<CaptureAssets["contextRate"], number | "device" | undefined>>;
 
@@ -59,6 +66,7 @@ const frame: PcmFrame = {
   firstSampleAtMs: 0,
   captureReadyAtMs: 0,
   workerAtMs: 0,
+  buffered: 1,
 };
 // @ts-expect-error frame fields are readonly
 frame.samples = 1;

@@ -30,6 +30,7 @@ test("consumeCapture keeps handling valid frames after a malformed event", async
       firstSampleAtMs: 0,
       captureReadyAtMs: 0,
       workerAtMs: 0,
+      buffered: 1,
     },
     [pcm],
   );
