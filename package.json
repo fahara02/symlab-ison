@@ -50,8 +50,8 @@
     "format": "prettier --config tools/prettier.config.mjs --write \"**/*.{ts,mjs,md}\"",
     "format:check": "prettier --config tools/prettier.config.mjs --check \"**/*.{ts,mjs,md}\"",
     "check:imports": "node tools/check-imports.mjs",
-    "test": "npm run build && node --test --test-isolation=none \"test/*.test.mjs\" \"test/guarantees/*.test.mjs\"",
-    "check": "npm run build && npm run typecheck && npm run lint && npm run check:imports && npm run format:check && node --test --test-isolation=none \"test/*.test.mjs\" \"test/guarantees/*.test.mjs\"",
+    "test": "npm run build && node --test \"test/*.test.mjs\" \"test/guarantees/*.test.mjs\"",
+    "check": "npm run build && npm run typecheck && npm run lint && npm run check:imports && npm run format:check && node --test \"test/*.test.mjs\" \"test/guarantees/*.test.mjs\"",
     "bench": "npm run build && node --expose-gc benchmarks/ison.bench.mjs",
     "lab:build": "npm run build && node tools/build-lab.mjs",
     "prepack": "npm run build"
