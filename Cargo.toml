@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ison-core", "crates/ison-native", "crates/ison-shruti"]
+members = ["crates/ison-core", "crates/ison-native", "crates/ison-shruti", "crates/ison-ffi"]
 
 [workspace.package]
 version = "2.0.0"

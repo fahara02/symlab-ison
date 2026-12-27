@@ -1,0 +1,20 @@
+name: symlab_ison
+description: >-
+  Sound at any rate in, 16 kHz mono PCM16 out, every sample accounted for: streaming or whole
+  buffers, with a typed error naming the first lost sample. The core is Rust, through dart:ffi
+  natively and WebAssembly on the web.
+version: 2.0.0
+homepage: https://github.com/fahara02/symlab-ison
+repository: https://github.com/fahara02/symlab-ison/tree/main/dart
+topics: [audio, pcm, resampler, speech, flutter]
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  code_assets: ^2.2.0
+  hooks: ^2.2.0
+
+dev_dependencies:
+  test: ^1.25.0
+  lints: ^5.0.0

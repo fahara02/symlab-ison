@@ -149,6 +149,10 @@ impl Feed {
     }
 }
 
+#[allow(
+    clippy::wildcard_enum_match_arm,
+    reason = "cpal's SampleFormat is non_exhaustive: a format added later is refused, typed"
+)]
 fn build(
     device: &cpal::Device,
     config: &cpal::SupportedStreamConfig,
@@ -185,7 +189,7 @@ where
             move |data: &[T], _: &cpal::InputCallbackInfo| feed.take(data),
             move |error| {
                 if let Ok(mut slot) = failed.lock() {
-                    slot.get_or_insert_with(|| error.to_string());
+                    let _first = slot.get_or_insert_with(|| error.to_string());
                 }
             },
             None,
