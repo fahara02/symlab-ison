@@ -80,13 +80,13 @@ they import their neighbours. Put the version in the path, so an update never me
 
 The same capture outside the browser, from one Rust core:
 
-| Package | What it is |
-| --- | --- |
-| [`ison-core`](crates/ison-core) | Framing, the converter (the browser package's, sample for sample), the bounded pool, typed errors. No dependencies. |
-| [`ison-native`](crates/ison-native) | The system microphone on Windows, macOS, iOS, Linux and Android (cpal). |
+| Package                             | What it is                                                                                                                |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| [`ison-core`](crates/ison-core)     | Framing, the converter (the browser package's, sample for sample), the bounded pool, typed errors. No dependencies.       |
+| [`ison-native`](crates/ison-native) | The system microphone on Windows, macOS, iOS, Linux and Android (cpal).                                                   |
 | [`ison-shruti`](crates/ison-shruti) | Frames as a [Shruti](https://github.com/fahara02/symlab-shruti) dictation's parts, cut where the host says or at silence. |
-| [`ison-ffi`](crates/ison-ffi) | The C ABI, also exported from WebAssembly. |
-| [`symlab_ison`](dart) | The Dart package over it: Flutter on every platform, web included. |
+| [`ison-ffi`](crates/ison-ffi)       | The C ABI, also exported from WebAssembly.                                                                                |
+| [`symlab_ison`](dart)               | The Dart package over it: Flutter on every platform, web included.                                                        |
 
 ## What you receive
 
