@@ -63,8 +63,8 @@ fn phase_row(phase: usize, taps: usize, cutoff: f64, row: &mut [f32]) {
     }
 }
 
-fn create_table(input_rate: u32, taps: usize) -> Vec<f32> {
-    let cutoff = CUTOFF_RATIO * (f64::from(OUTPUT_RATE) / f64::from(input_rate)).min(1.0);
+fn create_table(input_rate: u32, output_rate: u32, taps: usize) -> Vec<f32> {
+    let cutoff = CUTOFF_RATIO * (f64::from(output_rate) / f64::from(input_rate)).min(1.0);
     let mut table = vec![0.0_f32; taps * PHASES];
     for (phase, row) in table.chunks_exact_mut(taps).enumerate() {
         phase_row(phase, taps, cutoff, row);
@@ -84,6 +84,7 @@ fn create_table(input_rate: u32, taps: usize) -> Vec<f32> {
 #[derive(Clone, Debug)]
 pub struct Resampler {
     input_rate: u32,
+    output_rate: u32,
     taps: usize,
     half: usize,
     table: Vec<f32>,
@@ -103,20 +104,33 @@ impl Resampler {
     ///
     /// [`Code::UnsupportedContextRate`] when the rate is outside 8 kHz to 192 kHz.
     pub fn new(input_rate: u32) -> Result<Resampler, IsonError> {
-        if !(MIN_INPUT_RATE..=MAX_INPUT_RATE).contains(&input_rate) {
-            return Err(IsonError::new(
-                Code::UnsupportedContextRate,
-                format!("an input rate of {input_rate} Hz is outside 8000 to 192000 Hz"),
-            ));
+        Resampler::between(input_rate, OUTPUT_RATE)
+    }
+
+    /// A resampler between any two rates from 8 kHz to 192 kHz, up or down (16 kHz to 8 kHz for
+    /// a telephone line, say), with the same filter: it passes up to 0.4795 of the lower rate.
+    ///
+    /// # Errors
+    ///
+    /// [`Code::UnsupportedContextRate`] when either rate is outside 8 kHz to 192 kHz.
+    pub fn between(input_rate: u32, output_rate: u32) -> Result<Resampler, IsonError> {
+        for rate in [input_rate, output_rate] {
+            if !(MIN_INPUT_RATE..=MAX_INPUT_RATE).contains(&rate) {
+                return Err(IsonError::new(
+                    Code::UnsupportedContextRate,
+                    format!("a rate of {rate} Hz is outside 8000 to 192000 Hz"),
+                ));
+            }
         }
-        let rate = input_rate as usize;
-        let wanted = MIN_TAPS.max(2 * (TRANSITION_WIDTH * rate).div_ceil(OUTPUT_RATE as usize));
+        let wanted = MIN_TAPS
+            .max(2 * (TRANSITION_WIDTH * input_rate as usize).div_ceil(output_rate as usize));
         let taps = if wanted % 2 == 0 { wanted + 1 } else { wanted };
         Ok(Resampler {
             input_rate,
+            output_rate,
             taps,
             half: (taps - 1) / 2,
-            table: create_table(input_rate, taps),
+            table: create_table(input_rate, output_rate, taps),
             history: vec![0.0; taps],
             window: vec![0.0; taps],
             total: 0,
@@ -125,6 +139,12 @@ impl Resampler {
             phase: 0,
             closed: false,
         })
+    }
+
+    /// The output rate.
+    #[must_use]
+    pub const fn output_rate(&self) -> u32 {
+        self.output_rate
     }
 
     /// The input rate.
@@ -171,14 +191,14 @@ impl Resampler {
     }
 
     /// Emits the samples the look-ahead held back, so the output length is
-    /// `floor(input × 16000 / input_rate)`. A second call does nothing.
+    /// `floor(input × output_rate / input_rate)`. A second call does nothing.
     pub fn flush(&mut self, emit: &mut dyn FnMut(f32)) {
         if self.closed {
             return;
         }
         self.closed = true;
-        let expected =
-            (self.total as u64).saturating_mul(u64::from(OUTPUT_RATE)) / u64::from(self.input_rate);
+        let expected = (self.total as u64).saturating_mul(u64::from(self.output_rate))
+            / u64::from(self.input_rate);
         let Some(remaining) = expected.checked_sub(self.count).filter(|left| *left > 0) else {
             return;
         };
@@ -200,7 +220,7 @@ impl Resampler {
             if !more {
                 break;
             }
-            let row = (self.phase as usize * PHASES) / OUTPUT_RATE as usize;
+            let row = (self.phase as usize * PHASES) / self.output_rate as usize;
             let offset = (self.center - self.half as i64 - base) as usize;
             emit(self.convolve(window, offset, row));
             produced += 1;
@@ -210,8 +230,8 @@ impl Resampler {
 
     fn advance(&mut self) {
         self.phase += u64::from(self.input_rate);
-        self.center += (self.phase / u64::from(OUTPUT_RATE)) as i64;
-        self.phase %= u64::from(OUTPUT_RATE);
+        self.center += (self.phase / u64::from(self.output_rate)) as i64;
+        self.phase %= u64::from(self.output_rate);
         self.count += 1;
     }
 
@@ -296,6 +316,52 @@ mod tests {
             assert!(level_db(&run(rate, &tone(rate, 6_000.0, 1.0), 480)).abs() < 0.5);
             assert!(level_db(&run(rate, &tone(rate, 9_000.0, 1.0), 480)) < -60.0);
         }
+    }
+
+    fn run_between(from: u32, to: u32, input: &[f32]) -> Vec<f32> {
+        let mut resampler = Resampler::between(from, to).unwrap();
+        let mut out = Vec::new();
+        for chunk in input.chunks(160) {
+            resampler
+                .push(chunk, &mut |sample| out.push(sample))
+                .unwrap();
+        }
+        resampler.flush(&mut |sample| out.push(sample));
+        out
+    }
+
+    #[test]
+    fn sixteen_to_eight_khz_keeps_the_telephone_band_and_stops_what_would_fold() {
+        let input = tone(16_000, 1_000.0, 1.0);
+        let out = run_between(16_000, 8_000, &input);
+        assert_eq!(out.len(), 8_000, "exactly half");
+        assert!(level_db(&out).abs() < 0.5, "1 kHz passes");
+        let high = run_between(16_000, 8_000, &tone(16_000, 5_000.0, 1.0));
+        assert!(
+            level_db(&high) < -60.0,
+            "5 kHz would fold to 3 kHz: stopped"
+        );
+        for block in [1, 159, 160, 1_000] {
+            let mut resampler = Resampler::between(16_000, 8_000).unwrap();
+            let mut count = 0;
+            for chunk in input.chunks(block) {
+                resampler.push(chunk, &mut |_| count += 1).unwrap();
+            }
+            resampler.flush(&mut |_| count += 1);
+            assert_eq!(count, 8_000, "block {block}");
+        }
+    }
+
+    #[test]
+    fn up_then_down_returns_the_telephone_band() {
+        let input = tone(8_000, 800.0, 0.5);
+        let back = run_between(16_000, 8_000, &run_between(8_000, 16_000, &input));
+        assert_eq!(back.len(), input.len());
+        assert!((level_db(&back) - level_db(&input)).abs() < 0.5);
+        assert_eq!(
+            Resampler::between(16_000, 4_000).unwrap_err().code,
+            Code::UnsupportedContextRate
+        );
     }
 
     #[test]
