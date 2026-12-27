@@ -79,8 +79,9 @@ final class IsonCapture {
 
   IsonCapture._(this._core, this.frameMs);
 
-  /// Loads the core where it must be fetched (the web); does nothing elsewhere.
-  static Future<void> load({Uri? wasm}) => loadCore(wasm: wasm);
+  /// Loads the core on the web, from [bytes] you hold or from [wasm] (your own URL; by default the
+  /// package's asset); nothing is fetched from anywhere else. Does nothing elsewhere.
+  static Future<void> load({Uri? wasm, Uint8List? bytes}) => loadCore(wasm: wasm, bytes: bytes);
 
   /// Converts a whole buffer of PCM16 at [inputRate] to 16 kHz, sample-exact:
   /// `floor(length × 16000 / inputRate)` samples.

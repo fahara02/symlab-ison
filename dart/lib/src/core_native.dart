@@ -38,7 +38,7 @@ external Pointer<Uint8> _alloc(int length);
 external void _dealloc(Pointer<Uint8> pointer, int length);
 
 /// Nothing to load natively: the library is bundled by the build hook.
-Future<void> loadCore({Uri? wasm}) async {}
+Future<void> loadCore({Uri? wasm, Uint8List? bytes}) async {}
 
 /// Memory owned by the library, grown as needed.
 final class _Buffer {
