@@ -24,7 +24,25 @@ const _releases = 'https://github.com/fahara02/symlab-ison/releases/download/iso
 
 /// The SHA-256 of each release file of this version.
 const _sha256 = <String, String>{
-  // Filled from the release's files when this version is published.
+  // From the release ison-ffi-v2.0.0 (its SHA256SUMS). macOS and iOS-device files follow.
+  'aarch64-apple-darwin-libison_ffi.dylib':
+      '268a34bf85ef4a8f37eadb899be25060182b4eaf28d0243838aff5043036ef01',
+  'aarch64-apple-ios-sim-libison_ffi.dylib':
+      'e87eed15fb7e3f23d72c418cb21f7d79085f18b8c83d2e8f02080367a373ed45',
+  'aarch64-linux-android-libison_ffi.so': '0d01a929a1e40c001688155a2938ea3d0d1f634088afa32e629cfa0ee9d45c42',
+  'aarch64-pc-windows-msvc-ison_ffi.dll': 'ddda833e38a1c73d0cd80f3b8c05c4e844841024841d52767f01189eadeba1fc',
+  'aarch64-unknown-linux-gnu-libison_ffi.so':
+      'ff5b97124d90f3d4497ef68c3043d2889940a8f67d53852233c0e9af3f45f670',
+  'armv7-linux-androideabi-libison_ffi.so':
+      'e9cbeecef187d5207999f9a8215d407c7fbe83f8724febaffd98a9318114fe88',
+  'i686-linux-android-libison_ffi.so': '812dd1658e690bc3af3c35209ce2b6fbe6afbf9d858ff7f7d65db071615c6716',
+  'wasm32-unknown-unknown-ison_ffi.wasm': '06a6629e40ff4098e8cd1a63d7f716fc8662758b70bcb0b6b085248092303010',
+  'x86_64-apple-darwin-libison_ffi.dylib': 'c68137e31bbba938ae202e4e32f348771bdc4187132735c16bd5f2673185de83',
+  'x86_64-apple-ios-libison_ffi.dylib': '957ab4631ae912f921143049897f6192262a999defc49a17d46b31ea704149ed',
+  'x86_64-linux-android-libison_ffi.so': '9734ae8d2f6eb41cc4c0ad78d3b844b10bf866c7877fb23c11dcc99d15cbcffa',
+  'x86_64-pc-windows-msvc-ison_ffi.dll': '2dc06b7874595924b212983aa12ef62bf550fab14b9305a3470c801671182906',
+  'x86_64-unknown-linux-gnu-libison_ffi.so':
+      '18e8b521233c520305f4c25efbf1971575332c2eddbc372dcd89382b99f83516',
 };
 
 void main(List<String> args) async {
