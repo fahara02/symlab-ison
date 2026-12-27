@@ -1,0 +1,20 @@
+[package]
+name = "ison-native"
+description = "Ison on the system microphone (WASAPI, Core Audio, ALSA, AAudio through cpal): 16 kHz mono PCM16 frames, sample-exact, with a typed error naming the first lost sample."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+
+[dependencies]
+ison-core.workspace = true
+cpal = "0.18"
+rtrb = "0.4"
+
+[lints]
+workspace = true

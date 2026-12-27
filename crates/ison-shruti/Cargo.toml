@@ -1,0 +1,19 @@
+[package]
+name = "ison-shruti"
+description = "Ison's 16 kHz frames as a Shruti dictation's commands: parts cut where the host says, or at silence by a pluggable speech detector."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+
+[dependencies]
+ison-core.workspace = true
+shruti-core = "1.0"
+
+[lints]
+workspace = true

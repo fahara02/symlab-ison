@@ -1,0 +1,16 @@
+[package]
+name = "ison-core"
+description = "Sound in at any rate, 16 kHz mono PCM16 frames out, every sample accounted for: framing, a windowed-sinc resampler, a bounded buffer pool and typed errors. No dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+exclude = ["tests/fixtures"]
+
+[lints]
+workspace = true
