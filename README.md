@@ -183,14 +183,30 @@ The worklet's work per 128-sample quantum is fixed, and it allocates nothing but
 | `quietDb`                 | `-50`              | Under this level for 10 s earns a `tooQuiet` hint                                |
 | `wakeLock`                | `true`             | Keep the screen awake while recording, where the browser allows                  |
 | `whenTrackEnds`           | `"stop"`           | `"wait"` keeps the capture open for `switchTrack`                                |
-| `encoding`                | `"pcm"`            | `"opus"` is reserved: not yet, gated on a quality check. It fails with `NOT_YET` |
+| `sankshep`                | `false`            | The optional compressed path: see [Sankshep](#sankshep-off-by-default-gated)     |
+| `encoding`                | `"pcm"`            | The old spelling: `"opus"` means `sankshep: true`                                |
 
 Sending frames from the worker that owns your socket? Pass `sink` and the page's thread never touches the sound.
+
+## Sankshep (off by default, gated)
+
+Sankshep ("abridgement") is an optional compressed path for weak links; it uses the Opus codec, through WebCodecs'
+`AudioEncoder`. It stays off until it has passed its quality gate (word error rate and key terms measured on benchmark
+clips). Frames are PCM either way: Sankshep encodes finished parts, one at a time, on request.
+
+- Start with `sankshep: true` (or `{ bitrate: 24000 }` to `32000`). A `sankshep` mark at sample 0 says whether this
+  browser can encode (`codec: "opus"`, `why: "available"`) or not (`codec: "pcm"`, `why: "unsupported"`).
+- The host decides per part, for instance with `chooseCodec({ linkWeak, backlogMs })`, and asks the worker on the sink
+  port with `requestSankshep(port, { type: "encode", id, atSample, codec: "opus", pcm, samples })`.
+- The answer is an `encoded` event: `packets` (20 ms each, mono, 16 kHz, one fresh stream per part) and `preSkip`;
+  decoded samples `preSkip` to `preSkip + samples` are the part. `codec: "pcm"` with a `why` means send the PCM.
+- A part whose codec differs from the last places a `sankshep` mark `switched` at its first sample, so the codec only
+  changes at a part boundary. An encoder that fails marks `failed`, and every later part stays PCM.
 
 ## When something breaks
 
 Every rejection is an `IsonError` with a `code` you can switch on, such as `INVALID_TRACK`, `WORKLET_UNAVAILABLE` (the
-page is not served over HTTPS), `START_TIMEOUT`, `BUFFER_EXHAUSTED` or `NOT_YET` (a reserved option, such as Opus). Failures before you stop reach `capture.done`,
+page is not served over HTTPS), `START_TIMEOUT` or `BUFFER_EXHAUSTED`. Failures before you stop reach `capture.done`,
 with the `sampleOffset` where the sound ends. If your own `onEvent` threw, the code is `SINK_FAILED` and `cause` is your
 error.
 

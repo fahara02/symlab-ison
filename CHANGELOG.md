@@ -3,6 +3,24 @@
 All notable changes to `@fhr-den/symlab-ison` are documented here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- **Sankshep**, an optional compressed path for weak links. It uses the Opus codec through WebCodecs' `AudioEncoder`.
+  **Off by default and gated:** it stays off until it passes its quality gate (word error rate may rise by at most
+  0.5 percentage points on the benchmark clips, key-term recall unchanged).
+  - Option `sankshep: boolean | { bitrate }` (24000 to 32000, default 24000). The old reserved `encoding: "opus"` now
+    means `sankshep: true`; `NOT_YET` is no longer raised (the code stays in the list).
+  - The `sankshep` mark: at the start, whether this browser can encode (`available` or `unsupported`, feature-detected,
+    falling back to PCM); `switched` at a part whose codec differs from the last; `failed` when the encoder fails.
+  - `requestSankshep(port, request)` and the `encoded` event: the worker encodes one finished part as one fresh stream
+    (20 ms packets, mono, 16 kHz) with its pre-skip, in order, on the sink port.
+  - `chooseCodec({ linkWeak, backlogMs })`, the default policy; the Rust port's `ison_core::choose_codec` decides the
+    same. Native capture does not encode (it would need libopus).
+- Frames say `codec: "pcm"`. Protocol version 4.
+- `docs/requirements.md` and `npm run check:requirements`: every requirement covered by a test.
+
 ## [1.4.0-rc.1] - 2026-12-30
 
 A release candidate, for npm's `next` tag. Whatever happens to the microphone now arrives as a **mark**: a
