@@ -39,6 +39,7 @@ mod error;
 mod pcm;
 mod pool;
 mod resampler;
+mod sankshep;
 mod settings;
 
 pub use capture::{Block, Capture, Frame};
@@ -46,6 +47,9 @@ pub use error::{Code, IsonError};
 pub use pcm::{pcm16, pcm16_slice_to_f32, pcm16_to_f32, pcm16_to_le_bytes};
 pub use pool::Pool;
 pub use resampler::{PHASES, Resampler, sin_pi};
+pub use sankshep::{
+    Codec, SANKSHEP_BACKLOG_MS_DEFAULT, SankshepLimits, SankshepView, choose_codec,
+};
 pub use settings::{
     DEFAULT_BUFFER_MS, FrameMs, MAX_BUFFER_MS, MAX_INPUT_RATE, MIN_INPUT_RATE, OUTPUT_RATE,
     Settings,
