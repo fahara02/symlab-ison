@@ -5,8 +5,9 @@
     unused_results,
     reason = "a test: a failed step should stop it loudly"
 )]
-//! The Rust converter gives the browser package's samples: golden files written by the
+//! The Rust converter gives the browser package's samples exactly: golden files written by the
 //! package's own `StreamingResampler` and `pcm16` (blocks of 441), compared sample by sample.
+//! `tests/vectors.rs` proves the same the other way, to the bit of every float.
 
 use ison_core::{Block, Capture, Settings};
 
@@ -60,16 +61,7 @@ fn every_rate_gives_the_browser_packages_samples() {
             .stop(&mut |f| sound.extend_from_slice(f.sound()))
             .unwrap();
         assert_eq!(sound.len(), golden.len(), "{rate} Hz: length");
-        let off_by_one = sound.iter().zip(&golden).filter(|(a, b)| a != b).count();
-        let worst = sound
-            .iter()
-            .zip(&golden)
-            .map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs())
-            .max();
-        assert!(worst <= Some(1), "{rate} Hz: a sample differs by {worst:?}");
-        assert!(
-            off_by_one * 1_000 <= golden.len(),
-            "{rate} Hz: {off_by_one} samples differ by one"
-        );
+        let first = sound.iter().zip(&golden).position(|(a, b)| a != b);
+        assert_eq!(first, None, "{rate} Hz: the first sample that differs");
     }
 }

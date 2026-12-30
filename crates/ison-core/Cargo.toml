@@ -10,7 +10,7 @@ homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "README.md"
-exclude = ["tests/fixtures"]
+exclude = ["tests/fixtures", "tests/vectors.json"]
 
 [lints]
 workspace = true

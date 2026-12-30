@@ -1,6 +1,9 @@
 //! A streaming polyphase windowed-sinc resampler to 16 kHz: the browser package's converter,
-//! with the same filter (Kaiser window, β 6.25, cutoff 0.4795 of the output rate, 256 phases), so
-//! both give the same samples for the same input.
+//! bit for bit. Same filter (Kaiser window, β 6.25, cutoff 0.4795 of the lower rate, 256
+//! phases), taps computed with +, −, ×, ÷ and `sqrt` alone (IEEE 754 fixes every bit of those;
+//! a library `sin` may differ in the last place), and every output one sum in a fixed order at
+//! double precision, rounded once to single. `tests/vectors.json` pins it for the JavaScript
+//! package to check.
 
 #![allow(
     clippy::indexing_slicing,
@@ -13,11 +16,13 @@
 use crate::error::{Code, IsonError};
 use crate::settings::{MAX_INPUT_RATE, MIN_INPUT_RATE, OUTPUT_RATE};
 
-const PHASES: usize = 256;
+/// Filter phases between two input samples.
+pub const PHASES: usize = 256;
 const MIN_TAPS: usize = 161;
 const TRANSITION_WIDTH: usize = 12;
 const CUTOFF_RATIO: f64 = 0.4795;
 const KAISER_BETA: f64 = 6.25;
+const SINE_TERMS: u32 = 14;
 
 fn bessel_i0(value: f64) -> f64 {
     let mut sum = 1.0;
@@ -33,33 +38,56 @@ fn bessel_i0(value: f64) -> f64 {
     sum
 }
 
+/// sin(πx) from its Taylor series after reduction to [−½, ½]: the same bits on every platform,
+/// and the same as the browser package's `sinPi`.
+#[must_use]
+pub fn sin_pi(x: f64) -> f64 {
+    let whole = (x + 0.5).floor();
+    let angle = std::f64::consts::PI * (x - whole);
+    let square = angle * angle;
+    let mut term = angle;
+    let mut sum = angle;
+    for order in 1..SINE_TERMS {
+        term = (term * -square) / f64::from(2 * order * (2 * order + 1));
+        sum += term;
+    }
+    if whole % 2.0 == 0.0 { sum } else { -sum }
+}
+
+fn tap_value(distance: f64, cutoff: f64, half: f64, denominator: f64) -> f64 {
+    let x = 2.0 * cutoff * distance;
+    let sinc = if x == 0.0 {
+        1.0
+    } else {
+        sin_pi(x) / (std::f64::consts::PI * x)
+    };
+    let ratio = distance / (half + 0.5);
+    let window = if ratio.abs() >= 1.0 {
+        0.0
+    } else {
+        bessel_i0(KAISER_BETA * (1.0 - ratio * ratio).sqrt()) / denominator
+    };
+    window * sinc
+}
+
 /// One row of coefficients for one phase, normalized to sum to one.
 fn phase_row(phase: usize, taps: usize, cutoff: f64, row: &mut [f32]) {
     let half = (taps - 1) as f64 / 2.0;
     let denominator = bessel_i0(KAISER_BETA);
-    let mut coefficients = vec![0.0_f64; taps];
     let mut total = 0.0;
-    for (tap, coefficient) in coefficients.iter_mut().enumerate() {
-        let distance = tap as f64 - half - phase as f64 / PHASES as f64;
-        let angle = 2.0 * std::f64::consts::PI * cutoff * distance;
-        let sinc = if angle == 0.0 {
-            1.0
-        } else {
-            angle.sin() / angle
-        };
-        let ratio = distance / (half + 0.5);
-        let window = if ratio.abs() >= 1.0 {
-            0.0
-        } else {
-            bessel_i0(KAISER_BETA * (1.0 - ratio * ratio).sqrt()) / denominator
-        };
+    for (tap, slot) in row.iter_mut().enumerate() {
+        let raw = tap_value(
+            tap as f64 - half - phase as f64 / PHASES as f64,
+            cutoff,
+            half,
+            denominator,
+        );
         // Stored as f32, as the browser package's table is, but summed at full precision.
-        let raw = window * sinc;
-        *coefficient = f64::from(raw as f32);
+        *slot = raw as f32;
         total += raw;
     }
-    for (slot, coefficient) in row.iter_mut().zip(coefficients) {
-        *slot = (coefficient / total) as f32;
+    for slot in row.iter_mut() {
+        *slot = (f64::from(*slot) / total) as f32;
     }
 }
 
@@ -159,6 +187,19 @@ impl Resampler {
         self.count
     }
 
+    /// Taps per phase.
+    #[must_use]
+    pub const fn taps(&self) -> usize {
+        self.taps
+    }
+
+    /// The filter, [`PHASES`] rows of [`Resampler::taps`]: for checking it against the browser
+    /// package.
+    #[must_use]
+    pub fn coefficients(&self) -> &[f32] {
+        &self.table
+    }
+
     /// Feeds one block and emits every output sample its look-ahead allows.
     ///
     /// # Errors
@@ -235,20 +276,21 @@ impl Resampler {
         self.count += 1;
     }
 
+    /// Row 0 is symmetric: each pair of samples is added, then multiplied once, in tap order,
+    /// the centre last. Any other row is one sum in tap order. The browser package sums the same
+    /// way, so the two agree to the bit.
     fn convolve(&self, window: &[f32], offset: usize, row: usize) -> f32 {
         let taps = self.taps;
         let samples = &window[offset..offset + taps];
+        let mut sum = 0.0_f64;
         if row != 0 {
             let coefficients = &self.table[row * taps..row * taps + taps];
-            let sum: f64 = samples
-                .iter()
-                .zip(coefficients)
-                .map(|(sample, coefficient)| f64::from(*sample) * f64::from(*coefficient))
-                .sum();
+            for (sample, coefficient) in samples.iter().zip(coefficients) {
+                sum += f64::from(*sample) * f64::from(*coefficient);
+            }
             return sum as f32;
         }
         let mid = self.half;
-        let mut sum = 0.0_f64;
         for tap in 0..mid {
             let pair = f64::from(samples[tap]) + f64::from(samples[taps - 1 - tap]);
             sum += pair * f64::from(self.table[tap]);

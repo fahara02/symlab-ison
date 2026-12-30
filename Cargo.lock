@@ -174,18 +174,18 @@ dependencies = [
 
 [[package]]
 name = "ison-core"
-version = "2.0.0"
+version = "2.1.0"
 
 [[package]]
 name = "ison-ffi"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ison-core",
 ]
 
 [[package]]
 name = "ison-native"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "cpal",
  "ison-core",
@@ -194,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "ison-shruti"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ison-core",
  "shruti-core",
