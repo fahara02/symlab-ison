@@ -14,6 +14,7 @@ import {
   minContextRate,
   type ProcessingName,
 } from "./protocol.js";
+import { isSankshepBitrate, sankshepBitrateDefault, type SankshepSettings } from "./sankshep.js";
 
 /** Validated settings used by one capture session. */
 export interface ResolvedSettings {
@@ -24,6 +25,8 @@ export interface ResolvedSettings {
   readonly wakeLock: boolean;
   readonly whenTrackEnds: "stop" | "wait";
   readonly processing: Partial<Record<ProcessingName, boolean>> | undefined;
+  /** Sankshep at this bitrate, or off. */
+  readonly sankshep: Required<SankshepSettings> | undefined;
 }
 
 /** Quietest level accepted for `quietDb`. */
@@ -79,12 +82,20 @@ function invalid(message: string): IsonError {
 }
 
 function validateEncoding(encoding: unknown): void {
-  if (encoding === "opus") {
-    throw new IsonError("NOT_YET", "Ison Opus encoding is not available yet: it waits on a quality gate", {
-      stage: "options",
-    });
+  if (encoding !== undefined && encoding !== "pcm" && encoding !== "opus") {
+    throw invalid('Ison encoding must be "pcm" or "opus"');
   }
-  if (encoding !== undefined && encoding !== "pcm") throw invalid('Ison encoding must be "pcm"');
+}
+
+/** Sankshep's settings: off unless asked for, by `sankshep` or by the old spelling `encoding: "opus"`. */
+function resolveSankshep(value: unknown, encoding: unknown): Required<SankshepSettings> | undefined {
+  const asked = value ?? encoding === "opus";
+  if (asked === false) return undefined;
+  if (asked === true) return { bitrate: sankshepBitrateDefault };
+  if (!isRecord(asked)) throw invalid("Ison sankshep must be a boolean or { bitrate }");
+  const bitrate = asked.bitrate ?? sankshepBitrateDefault;
+  if (!isSankshepBitrate(bitrate)) throw invalid("Ison sankshep bitrate must be an integer from 24000 to 32000");
+  return { bitrate };
 }
 
 function validateProcessing(value: unknown): Partial<Record<ProcessingName, boolean>> | undefined {
@@ -123,6 +134,7 @@ function resolveMarkSettings(options: CaptureOptions): Omit<ResolvedSettings, "f
     wakeLock,
     whenTrackEnds: validateTrackEnd(options.whenTrackEnds),
     processing: validateProcessing(options.processing),
+    sankshep: resolveSankshep(options.sankshep, options.encoding),
   };
 }
 

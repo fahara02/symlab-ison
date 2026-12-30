@@ -19,6 +19,7 @@ import {
   type WorkletMark,
 } from "./protocol.js";
 import { StreamingResampler } from "./resampler.js";
+import { SankshepWorker } from "./sankshep-worker.js";
 
 /** Where the worker sends control messages to the main thread. */
 export interface WorkerOwner {
@@ -53,6 +54,7 @@ export class WorkerCapture {
   /** The old worklet has ended its stream before the switch message arrived. */
   private handOverDue = false;
   private readonly queued: unknown[] = [];
+  private readonly sankshep: SankshepWorker;
 
   constructor(setup: WorkerSetup, owner: WorkerOwner) {
     this.input = setup.input;
@@ -63,8 +65,11 @@ export class WorkerCapture {
     this.pool = new FramePool(setup.frameSamples, setup.outputSlots);
     this.resampler = setup.inputRate === sampleRate ? undefined : new StreamingResampler(setup.inputRate);
     this.contextEnabled = setup.version === protocolVersion;
+    const post = (event: CaptureEvent, transfer: Transferable[]): void => this.output.postMessage(event, transfer);
+    this.sankshep = new SankshepWorker(setup.sankshep, post, this.contextEnabled);
     setup.input.onmessage = ({ data }: MessageEvent<unknown>) => this.handleInput(data);
     setup.output.onmessage = ({ data }: MessageEvent<unknown>) => this.handleSink(data);
+    this.sankshep.start();
   }
 
   /** Forwards an audio context state notice when the worker protocol version matches. */
@@ -190,6 +195,7 @@ export class WorkerCapture {
     if (data.type === "error") this.failSinkError(data);
     else if (data.type === "failed" && this.failure) this.owner.postMessage({ error: this.failure });
     else if (data.type === "drained" && this.status === "ending") this.finishDrain();
+    else if (data.type === "encode") this.sankshep.handle(data);
   }
 
   private failSinkError(data: Extract<SinkReply, { type: "error" }>): void {
@@ -239,6 +245,7 @@ export class WorkerCapture {
         workerAtMs: performance.timeOrigin + performance.now(),
         buffered: this.pool.inUse,
         segment: this.segment,
+        codec: "pcm",
       } satisfies CaptureEvent,
       [pcm],
     );

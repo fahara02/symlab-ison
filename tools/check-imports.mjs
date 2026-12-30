@@ -13,10 +13,11 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../src/", import.meta.url));
 const LAYERS = [
+  ["sankshep"],
   ["errors", "protocol", "deferred", "pcm"],
   ["contracts", "frame-pool"],
-  ["resampler", "settings", "sink", "track-info", "wake-lock", "watch"],
-  ["resources", "tap"],
+  ["resampler", "sankshep-encoder", "settings", "sink", "track-info", "wake-lock", "watch"],
+  ["resources", "sankshep-worker", "tap"],
   ["source"],
   ["session", "worker-capture", "worklet"],
   ["capture", "worker"],

@@ -245,10 +245,10 @@ test("mark guards accept every documented mark and refuse malformed ones", () =>
   assert.equal(isWorkerToOwner("switched"), true);
 });
 
-test("asking for Opus, or a bad mark option, is a typed rejection and never a synchronous throw", async () => {
+test("a bad Sankshep or mark option is a typed rejection and never a synchronous throw", async () => {
   const track = { kind: "audio", readyState: "live" };
   const cases = [
-    [{ onEvent() {}, encoding: "opus" }, "NOT_YET"],
+    [{ onEvent() {}, sankshep: { bitrate: 1 } }, "INVALID_OPTIONS"],
     [{ onEvent() {}, quietDb: 5 }, "INVALID_OPTIONS"],
     [{ onEvent() {}, wakeLock: "yes" }, "INVALID_OPTIONS"],
     [{ onEvent() {}, whenTrackEnds: "later" }, "INVALID_OPTIONS"],

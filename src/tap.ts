@@ -57,6 +57,7 @@ export function workerSetup(input: MessagePort, output: MessagePort, settings: R
     frameSamples: frameSamplesOf(settings),
     outputSlots: Math.ceil(settings.bufferMs / settings.frameMs) + 1,
     version: protocolVersion,
+    ...(settings.sankshep ? { sankshep: settings.sankshep } : {}),
   };
 }
 

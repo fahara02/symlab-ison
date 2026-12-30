@@ -1,6 +1,7 @@
 /** Sink helper that consumes capture events and recycles frame buffers. */
 import { isIsonError, IsonError } from "./errors.js";
 import { isCaptureEvent, isRecord, type CaptureEvent, type CaptureEventListener, type Fault } from "./protocol.js";
+import { isSankshepRequest, type SankshepRequest } from "./sankshep.js";
 
 interface SinkState {
   offset: number;
@@ -92,4 +93,19 @@ function handleMessage(port: MessagePort, onEvent: CaptureEventListener, data: u
     if (data.type === "error") sendReply(port, { type: "failed" });
     recycle(port, data);
   }
+}
+
+/**
+ * Asks the capture's worker, on the sink port, to encode one finished part as Sankshep (or notes that a part stays
+ * PCM). The answer comes as an `encoded` event to the sink, after the answers to earlier requests. The part's buffer
+ * is transferred.
+ */
+export function requestSankshep(port: MessagePort, request: SankshepRequest): void {
+  if (!isRecord(port) || typeof port.postMessage !== "function") {
+    throw new IsonError("INVALID_OPTIONS", "Ison requestSankshep requires a MessagePort", { stage: "sink" });
+  }
+  if (!isSankshepRequest(request)) {
+    throw new IsonError("INVALID_OPTIONS", "Ison requestSankshep requires a valid encode request", { stage: "sink" });
+  }
+  sendReply(port, request, request.pcm ? [request.pcm] : undefined);
 }

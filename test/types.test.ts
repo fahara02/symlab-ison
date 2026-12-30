@@ -11,8 +11,14 @@ import type {
   MicLostMark,
   PcmFrame,
   PreparedCapture,
+  SankshepCodec,
+  SankshepMark,
+  SankshepPart,
+  SankshepRequest,
+  SankshepSettings,
+  SankshepView,
 } from "../dist/index.js";
-import { IsonError, sampleRate } from "../dist/index.js";
+import { chooseCodec, IsonError, requestSankshep, sampleRate } from "../dist/index.js";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 type Expect<T extends true> = T;
@@ -98,7 +104,15 @@ export type MicLostWhyIsTyped = Expect<
   Equal<MicLostMark["why"], "muted" | "ended" | "deviceLost" | "suspended" | "interrupted">
 >;
 export type GapHasSamples = Expect<Equal<GapMark["samples"], number>>;
-export type EncodingIsReserved = Expect<Equal<CaptureOptions["encoding"], "pcm" | "opus" | undefined>>;
+export type EncodingIsTheOldSpelling = Expect<Equal<CaptureOptions["encoding"], "pcm" | "opus" | undefined>>;
+export type SankshepIsOptional = Expect<Equal<CaptureOptions["sankshep"], boolean | SankshepSettings | undefined>>;
+export type SankshepPartsSayTheirCodec = Expect<Equal<SankshepPart["codec"], SankshepCodec>>;
+export type SankshepMarkIsAMark = Expect<Equal<Extract<CaptureMark, { type: "sankshep" }>, SankshepMark>>;
+const codec: SankshepCodec = chooseCodec({ linkWeak: false, backlogMs: 0 } satisfies SankshepView);
+void codec;
+const request: SankshepRequest = { type: "encode", id: 1, atSample: 0, codec: "pcm", samples: 320 };
+void request;
+void requestSankshep;
 
 const marks: CaptureOptions = {
   onEvent(event) {

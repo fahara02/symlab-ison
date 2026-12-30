@@ -320,17 +320,19 @@ test("The wake lock is held while recording and released at stop; a refusal is a
   assert.equal(off.locks.requested, 0);
 });
 
-test("Opus is reserved: asking for it is a typed NOT_YET rejection, before any audio is touched", async (t) => {
+// covers: REQ-SANKSHEP-003
+test("The old encoding opus asks for Sankshep: with no encoder here the capture starts and stays PCM", async (t) => {
   const host = audioHost(t);
   const track = fakeTrack({ settings: at16k });
-  await assert.rejects(startCapture(track, { onEvent() {}, encoding: "opus" }), (error) => {
-    assert.equal(error.code, "NOT_YET");
-    return true;
-  });
   await assert.rejects(startCapture(track, { onEvent() {}, encoding: "flac" }), { code: "INVALID_OPTIONS" });
   assert.equal(host.contexts.length, 0);
-  const capture = await startCapture(track, { onEvent() {}, encoding: "pcm", timeoutMs: 2000 });
+  const record = recorder();
+  const capture = await startCapture(track, { onEvent: record.onEvent, encoding: "opus", timeoutMs: 2000 });
+  await waitUntil(() => record.of("sankshep").length === 1, 2000);
+  assert.deepEqual(record.of("sankshep")[0], { type: "sankshep", atSample: 0, codec: "pcm", why: "unsupported" });
   await capture.stop();
+  const plain = await startCapture(track, { onEvent() {}, encoding: "pcm", timeoutMs: 2000 });
+  await plain.stop();
 });
 
 test("switchTrack refuses a dead track without ending the capture, and refuses after stop", async (t) => {

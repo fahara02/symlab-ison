@@ -1,5 +1,6 @@
 /** Public contracts for starting, preparing and draining a capture. */
 import type { CaptureEventListener, ProcessingName } from "./protocol.js";
+import type { SankshepSettings } from "./sankshep.js";
 
 /** Asset locations and context rate settings. */
 export interface CaptureAssets {
@@ -20,10 +21,17 @@ export interface CaptureSettings {
   /** Startup and drain timeout in milliseconds. Default: 5000. */
   readonly timeoutMs?: number;
   /**
-   * The encoding of frames. Default and only choice today: "pcm", 16 kHz PCM16. "opus" is reserved and not yet
-   * available: it waits on a quality gate, and asking for it fails with `NOT_YET`.
+   * The old spelling of `sankshep`: "pcm" (the default) leaves it off, "opus" means `sankshep: true`. Frames are always
+   * PCM16 at 16 kHz.
    */
   readonly encoding?: "pcm" | "opus";
+  /**
+   * Sankshep, the optional compressed path (it uses the Opus codec through WebCodecs). Off by default: it is gated on
+   * a quality measurement. On, the worker answers a host's `encode` requests on the sink port with one self-contained
+   * stream per part, and a `sankshep` mark says at the start whether this browser can encode; where it cannot, every
+   * part stays PCM. Frames are PCM either way.
+   */
+  readonly sankshep?: boolean | SankshepSettings;
   /**
    * The voice processing your profile asked for. When the browser turns on one you set to false, a `processingForced`
    * mark says so. Default: read from the track's own constraints.

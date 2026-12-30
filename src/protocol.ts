@@ -1,4 +1,14 @@
 /** Wire protocol types, constants and runtime guards for Ison's worklet, worker and sink ports. */
+import {
+  isResolvedSankshep,
+  isSankshepMarkBody,
+  isSankshepPart,
+  isSankshepRequest,
+  type SankshepMark,
+  type SankshepPart,
+  type SankshepRequest,
+  type SankshepSettings,
+} from "./sankshep.js";
 
 /** Output sample rate in Hz. */
 export const sampleRate = 16_000;
@@ -21,9 +31,10 @@ export const sinkFaultGraceMs = 250;
 /**
  * Protocol version exchanged in worker/worklet setup messages. Raise it whenever a message changes shape, so that a
  * worker or worklet left in a cache is refused at setup. 2: structured faults, context notices, `buffered`.
- * 3: resampling in the worklet, marks, segments, track switches.
+ * 3: resampling in the worklet, marks, segments, track switches. 4: frames say their `codec`, the `sankshep` mark,
+ * and the Sankshep `encode` request and `encoded` answer on the sink port.
  */
-export const protocolVersion = 3;
+export const protocolVersion = 4;
 /** Output samples in one worklet buffer when the worklet resamples: 5 ms at 16 kHz. */
 export const resampledInputSamples = 80;
 /** Default level under which a long stretch is too quiet, in dB below full scale. */
@@ -104,7 +115,8 @@ export interface HintMark {
 }
 
 /** Marks: typed events placed at a sample position. Those that start a segment carry its number. */
-export type CaptureMark = DeviceChangeMark | MicLostMark | GapMark | ProcessingMark | ProcessingForcedMark | HintMark;
+export type CaptureMark =
+  DeviceChangeMark | MicLostMark | GapMark | ProcessingMark | ProcessingForcedMark | HintMark | SankshepMark;
 
 /** Structured failure shared by worker, sink and owner messages. */
 export interface Fault {
@@ -131,6 +143,8 @@ export interface PcmFrame {
   readonly buffered: number;
   /** The segment this frame belongs to: 0 at the start, one more at each device change, mic loss or gap. */
   readonly segment: number;
+  /** The frame's encoding: always "pcm" (Ison 1.5 on; absent before). Sankshep parts come as `encoded` events. */
+  readonly codec?: "pcm";
 }
 
 /** Events delivered to a capture sink. */
@@ -140,6 +154,7 @@ export type CaptureEvent =
   | { readonly type: "context"; readonly state: ContextState }
   | { readonly type: "end"; readonly samples: number }
   | { readonly type: "error"; readonly code: string; readonly message: string; readonly sampleOffset: number }
+  | SankshepPart
   | CaptureMark;
 
 /** Callback receiving capture events synchronously. */
@@ -150,6 +165,7 @@ export type SinkReply =
   | { readonly type: "recycle"; readonly buffer: ArrayBuffer }
   | { readonly type: "drained" }
   | { readonly type: "failed" }
+  | SankshepRequest
   | { readonly type: "error"; readonly code: string; readonly message: string; readonly sampleOffset: number };
 
 /** Messages sent from the worklet to the worker through the input port. */
@@ -183,6 +199,8 @@ export interface WorkerSetup {
   readonly frameSamples: number;
   readonly outputSlots: number;
   readonly version?: number;
+  /** Sankshep is asked for, at this bitrate. Absent: off. */
+  readonly sankshep?: Required<SankshepSettings>;
 }
 
 /** Setup message sent from the main thread to the worklet. */
@@ -296,6 +314,7 @@ export function isWorkerSetup(value: unknown): value is WorkerSetup {
   if (!isRecord(value)) return false;
   if (!hasWorkerPorts(value)) return false;
   if (!hasWorkerSizes(value)) return false;
+  if (value.sankshep !== undefined && !isResolvedSankshep(value.sankshep)) return false;
   return hasOptionalProtocolVersion(value);
 }
 
@@ -401,6 +420,7 @@ export function isSinkReply(value: unknown): value is SinkReply {
   if (!isRecord(value)) return false;
   if (value.type === "recycle") return value.buffer instanceof ArrayBuffer;
   if (value.type === "error") return isFault(value);
+  if (value.type === "encode") return isSankshepRequest(value);
   return value.type === "drained" || value.type === "failed";
 }
 
@@ -410,7 +430,8 @@ function isFrameIntegers(value: Record<string, unknown>): boolean {
     Number.isSafeInteger(value.sampleOffset) &&
     Number.isSafeInteger(value.samples) &&
     isNonNegativeInteger(value.buffered) &&
-    (value.segment === undefined || isNonNegativeInteger(value.segment))
+    (value.segment === undefined || isNonNegativeInteger(value.segment)) &&
+    (value.codec === undefined || value.codec === "pcm")
   );
 }
 
@@ -439,6 +460,7 @@ function isSegmentMark(value: Record<string, unknown>): boolean {
 function isPlainMark(value: Record<string, unknown>): boolean {
   if (value.type === "processing") return isProcessingReport(value);
   if (value.type === "processingForced") return isProcessingName(value.which);
+  if (value.type === "sankshep") return isSankshepMarkBody(value);
   return value.type === "hint" && isHintKind(value.kind);
 }
 
@@ -452,10 +474,18 @@ export function isCaptureMark(value: unknown): value is CaptureMark {
 export function isCaptureEvent(value: unknown): value is CaptureEvent {
   if (!isRecord(value)) return false;
   if (isCaptureMark(value)) return true;
+  return isStateEvent(value) || isDataEvent(value);
+}
+
+function isStateEvent(value: Record<string, unknown>): boolean {
   if (value.type === "track") return isTrackState(value.state);
   if (value.type === "context") return isContextState(value.state);
-  if (value.type === "end") return Number.isSafeInteger(value.samples);
+  return value.type === "end" && Number.isSafeInteger(value.samples);
+}
+
+function isDataEvent(value: Record<string, unknown>): boolean {
   if (value.type === "error") return isFault(value);
+  if (value.type === "encoded") return isSankshepPart(value);
   return value.type === "frame" && isFrameEvent(value);
 }
 
