@@ -99,14 +99,24 @@
           </fieldset>
           <fieldset class="choice">
             <legend>The audio hardware runs at</legend>
-            <label><input type="radio" name="rate" value="native" checked /><span>16 kHz, no conversion</span></label>
-            <label><input type="radio" name="rate" value="device" /><span>its own rate, resampled</span></label>
+            <label><input type="radio" name="rate" value="track" checked /><span>its own rate, Ison resamples</span></label>
+            <label><input type="radio" name="rate" value="browser" /><span>16 kHz, the browser converts</span></label>
           </fieldset>
           <p>
             Ison never drops sound quietly. When the buffer runs out it stops, and names the first sample you did not
             get.
           </p>
         </div>
+      </section>
+
+      <section class="marks" aria-labelledby="marks-title">
+        <h2 id="marks-title">What the microphone did</h2>
+        <p>
+          Ison marks what happens to the microphone at the exact sample: a new device, a lost mic, missing sound,
+          processing the browser forced on, and hints such as clipping. A mark never pads or splices the sound; the
+          samples after it start a new segment. Mute your microphone, or unplug it, while you cut.
+        </p>
+        <ol id="marks" class="result" role="log" aria-live="polite"></ol>
       </section>
 
       <section class="groove" aria-labelledby="groove-title">
@@ -133,6 +143,7 @@ const capture = await prepared.start(track, {
       cut(bytes, event.sampleOffset);
     }
     if (event.type === "error") scratch(event.sampleOffset);
+    if ("atSample" in event) mark(event); // micLost, deviceChange, gap, hint...
   },
 });
 

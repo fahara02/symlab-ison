@@ -43,7 +43,7 @@ function prepare() {
   prepared = prepareCapture({
     workletUrl: new URL("./dist/worklet.js", import.meta.url),
     workerUrl: new URL("./dist/worker.js", import.meta.url),
-    ...(chosen("rate") === "device" ? { contextRate: "device" } : {}),
+    ...(chosen("rate") === "browser" ? { contextRate: sampleRate } : {}),
   });
   prepared.ready.catch((error) => {
     // A disposed capture rejects too; only the one now in use matters.
@@ -70,9 +70,26 @@ function onFrame(event) {
   if (record.length >= DISC_FRAMES && phase === "cutting") void stop();
 }
 
+/** One line for a mark: where it is, and what it says. */
+function describe(event) {
+  const where = `${(event.atSample / sampleRate).toFixed(2)} s`;
+  if (event.type === "deviceChange") return `${where}: new device, ${event.to.label || "unnamed"}, ${number(event.sampleRate)} Hz`;
+  if (event.type === "micLost") return `${where}: microphone lost (${event.why})`;
+  if (event.type === "gap") return `${where}: ${number(event.samples)} samples missing (${event.why})`;
+  if (event.type === "processingForced") return `${where}: the browser forced ${event.which} on`;
+  if (event.type === "hint") return `${where}: hint, ${event.kind}`;
+  const on = ["echoCancellation", "noiseSuppression", "autoGainControl"].filter((name) => event[name]);
+  return `${where}: processing on: ${on.join(", ") || "none"}`;
+}
+
 function onEvent(event) {
   if (event.type === "frame") onFrame(event);
   else if (event.type === "error") disc.scratch(event.sampleOffset / FRAME_SAMPLES);
+  else if ("atSample" in event) {
+    const line = document.createElement("li");
+    line.textContent = describe(event);
+    byId("marks").append(line);
+  }
 }
 
 async function start() {
@@ -85,6 +102,7 @@ async function start() {
   turned = 0;
   disc.wipe();
   disc.title("", "");
+  byId("marks").replaceChildren();
   byId("freeze-result").textContent = "Cutting. Freeze the page whenever you like.";
   try {
     source = chosen("source") === "mic" ? await startMicrophone() : await startBand(byId("heard").checked);
@@ -92,7 +110,9 @@ async function start() {
     capture = await prepared.start(source.track, { bufferMs: Number(chosen("buffer")), onEvent });
     capture.done.then(finish, fail);
     byId("rate-now").textContent =
-      capture.contextRate === sampleRate ? "16,000 Hz, as asked" : `${number(capture.contextRate)} Hz, resampled`;
+      capture.contextRate === sampleRate
+        ? "16,000 Hz, no conversion by Ison"
+        : `${number(capture.contextRate)} Hz, resampled by Ison`;
     setPhase("cutting");
     say("Cutting. One turn of the disc is 90 frames.");
   } catch (error) {

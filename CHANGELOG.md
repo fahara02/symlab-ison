@@ -3,6 +3,44 @@
 All notable changes to `@fhr-den/symlab-ison` are documented here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.0-rc.1] - 2026-12-30
+
+A release candidate, for npm's `next` tag. Whatever happens to the microphone now arrives as a **mark**: a
+typed event at the exact sample, on the same channel as the frames, so nothing is padded or spliced quietly.
+
+### Added
+
+- Marks, with their types exported (`CaptureMark` and one type per mark):
+  - `deviceChange{atSample, segment, from, to, sampleRate}` for `switchTrack`, a default device that moved under the
+    track, or a new sample rate.
+  - `micLost{atSample, segment, why}` when the track is muted or ends, its device vanishes, or the system suspends or
+    interrupts the audio.
+  - `gap{atSample, segment, samples, why}` for render quanta that never reached the worklet (`dropped`) and an audio
+    clock more than 0.5 % behind real time (`drift`).
+  - `processing{atSample, echoCancellation, noiseSuppression, autoGainControl}` from `getSettings()`, and
+    `processingForced{atSample, which}` when the browser turns on what the profile turned off.
+  - `hint{atSample, kind}`: `clipping` (3 full-scale samples in a row), `tooQuiet` (under `quietDb` for 10 s) and
+    `noWakeLock`. Hints are rate-limited and never cut.
+- Segments. Each `deviceChange`, `micLost` and `gap` starts one, and every frame carries its `segment`. A frame never
+  spans two, so the frame before a mark may be short.
+- `capture.switchTrack(track)`: carry on from another microphone. The old track's last sample ends a segment.
+- Options `processing`, `quietDb`, `wakeLock` (on by default: a screen wake lock while recording, released at stop) and
+  `whenTrackEnds: "wait"`.
+- `encoding: "pcm" | "opus"`. Only PCM exists: Opus is reserved until it passes a quality gate, and asking for it fails
+  with the new code `NOT_YET`.
+- `benchmarks/worklet.bench.mjs` times the worklet's work per render quantum; `npm run bench` runs it.
+
+### Changed
+
+- The audio context runs at the track's own rate when the track reports one, so the browser converts nothing, and the
+  worklet resamples to 16 kHz. A track that reports no rate gets the 16 kHz context of before; `contextRate: 16000`
+  asks for it.
+- Resampling is deterministic: the taps come from arithmetic IEEE 754 defines to the bit, and each output is one sum in
+  a fixed order. The same input gives the same bytes in every browser, in Node and in `ison-core`, which writes
+  `crates/ison-core/tests/vectors.json` for the JavaScript tests to check. The filter itself is unchanged.
+- The worklet's work per quantum is fixed and allocates nothing (besides the message that hands a full buffer on).
+- The protocol version is 3: a worker or worklet from 1.3 left in a cache is refused at setup.
+
 ## [1.3.0] - 2026-12-17
 
 Serve `worker.js` and `worklet.js` from the same version as the rest. A stale copy in a cache is now refused when the
