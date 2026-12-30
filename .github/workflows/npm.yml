@@ -1,0 +1,42 @@
+name: npm
+
+# Publishes @fhr-den/symlab-ison when a tag v<version> is pushed: a test build (a version with a
+# hyphen, such as 1.4.0-rc.1) goes to the `next` dist-tag, a final one to `latest`. The package's
+# whole check runs first. It needs the repository secret NPM_TOKEN, set by the owner.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - name: The tag names the package's version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME is not v$version"; exit 1; }
+      - name: Publish what is not yet published
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_DIST_TAG: ${{ contains(github.ref_name, '-') && 'next' || 'latest' }}
+        run: |
+          set -eu
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          if npm view "$name@$version" version >/dev/null 2>&1; then
+            echo "$name@$version is already published; skipped"
+            exit 0
+          fi
+          npm publish --access public --tag "$NPM_DIST_TAG"
