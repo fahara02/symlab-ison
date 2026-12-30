@@ -4,12 +4,15 @@ import { IsonError } from "./errors.js";
 import {
   defaultBufferMs,
   defaultFrameMs,
+  defaultQuietDb,
   defaultTimeoutMs,
   frameDurations,
+  isProcessingName,
   isRecord,
   maxBufferMs,
   maxContextRate,
   minContextRate,
+  type ProcessingName,
 } from "./protocol.js";
 
 /** Validated settings used by one capture session. */
@@ -17,7 +20,14 @@ export interface ResolvedSettings {
   readonly frameMs: 10 | 20;
   readonly bufferMs: number;
   readonly timeoutMs: number;
+  readonly quietDb: number;
+  readonly wakeLock: boolean;
+  readonly whenTrackEnds: "stop" | "wait";
+  readonly processing: Partial<Record<ProcessingName, boolean>> | undefined;
 }
+
+/** Quietest level accepted for `quietDb`. */
+const minQuietDb = -120;
 
 /** Whether a value is an accepted explicit audio context sample rate. */
 export function isValidContextRate(value: unknown): value is number {
@@ -64,6 +74,58 @@ function validateSinkChoice(options: CaptureOptions): void {
   }
 }
 
+function invalid(message: string): IsonError {
+  return new IsonError("INVALID_OPTIONS", message, { stage: "options" });
+}
+
+function validateEncoding(encoding: unknown): void {
+  if (encoding === "opus") {
+    throw new IsonError("NOT_YET", "Ison Opus encoding is not available yet: it waits on a quality gate", {
+      stage: "options",
+    });
+  }
+  if (encoding !== undefined && encoding !== "pcm") throw invalid('Ison encoding must be "pcm"');
+}
+
+function validateProcessing(value: unknown): Partial<Record<ProcessingName, boolean>> | undefined {
+  if (value === undefined) return undefined;
+  const valid =
+    isRecord(value) &&
+    Object.entries(value).every(([name, wanted]) => isProcessingName(name) && typeof wanted === "boolean");
+  if (!valid) {
+    throw invalid("Ison processing must map echoCancellation, noiseSuppression or autoGainControl to booleans");
+  }
+  return value as Partial<Record<ProcessingName, boolean>>;
+}
+
+function validateQuietDb(value: unknown): number {
+  const quietDb = value ?? defaultQuietDb;
+  if (typeof quietDb !== "number" || !Number.isFinite(quietDb) || quietDb > 0 || quietDb < minQuietDb) {
+    throw invalid("Ison quietDb must be a level from -120 to 0 dB");
+  }
+  return quietDb;
+}
+
+function validateTrackEnd(value: unknown): "stop" | "wait" {
+  const whenTrackEnds = value ?? "stop";
+  if (whenTrackEnds !== "stop" && whenTrackEnds !== "wait") {
+    throw invalid('Ison whenTrackEnds must be "stop" or "wait"');
+  }
+  return whenTrackEnds;
+}
+
+function resolveMarkSettings(options: CaptureOptions): Omit<ResolvedSettings, "frameMs" | "bufferMs" | "timeoutMs"> {
+  validateEncoding(options.encoding);
+  const wakeLock = options.wakeLock ?? true;
+  if (typeof wakeLock !== "boolean") throw invalid("Ison wakeLock must be a boolean");
+  return {
+    quietDb: validateQuietDb(options.quietDb),
+    wakeLock,
+    whenTrackEnds: validateTrackEnd(options.whenTrackEnds),
+    processing: validateProcessing(options.processing),
+  };
+}
+
 /** Validates frame, buffer, timeout and sink options. */
 export function resolveSettings(options: CaptureOptions): ResolvedSettings {
   if (!isRecord(options)) {
@@ -79,5 +141,5 @@ export function resolveSettings(options: CaptureOptions): ResolvedSettings {
     throw new IsonError("INVALID_OPTIONS", "Invalid Ison frame, buffer, or timeout setting", { stage: "options" });
   }
   validateSinkChoice(options);
-  return { frameMs, bufferMs, timeoutMs };
+  return { frameMs, bufferMs, timeoutMs, ...resolveMarkSettings(options) };
 }

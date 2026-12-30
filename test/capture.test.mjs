@@ -5,14 +5,18 @@ import { runInNewContext } from "node:vm";
 import { MessageChannel, Worker as ThreadWorker } from "node:worker_threads";
 import { prepareCapture, startCapture } from "../dist/index.js";
 
-const protocolSource = (await readFile(new URL("../dist/protocol.js", import.meta.url), "utf8")).replace(
-  /^export\s+/gm,
-  "",
-);
-const workletSource = (await readFile(new URL("../dist/worklet.js", import.meta.url), "utf8"))
-  .replace(/^import[^;]*;\s*$/gm, "")
-  .replace(/\bexport\s*\{\s*\};?/g, "");
-const tapSource = `${protocolSource}\n${workletSource}`;
+// The worklet and the modules it imports, as one script: a worklet scope in a vm context.
+const tapModules = ["errors", "protocol", "resampler", "watch", "worklet"];
+const tapSource = (
+  await Promise.all(tapModules.map((name) => readFile(new URL(`../dist/${name}.js`, import.meta.url), "utf8")))
+)
+  .map((source) =>
+    source
+      .replace(/^import[^;]*;\s*$/gm, "")
+      .replace(/^export\s+/gm, "")
+      .replace(/\bexport\s*\{\s*\};?/g, ""),
+  )
+  .join("\n");
 
 function audioHost(t, rejectNative = false, failWorklet = false, workletDate = Date) {
   const track = Object.assign(new EventTarget(), {

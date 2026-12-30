@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { MessageChannel, Worker } from "node:worker_threads";
 
-export async function workerFixture(t, outputSlots = 4) {
+export async function workerFixture(t, outputSlots = 4, version = undefined) {
   const input = new MessageChannel();
   const output = new MessageChannel();
   const worker = new Worker(new URL("../browser-worker-shim.mjs", import.meta.url), {
@@ -20,6 +20,7 @@ export async function workerFixture(t, outputSlots = 4) {
       inputRate: 16_000,
       frameSamples: 320,
       outputSlots,
+      ...(version === undefined ? {} : { version }),
     },
     [input.port2, output.port2],
   );
@@ -43,6 +44,9 @@ export async function workerFixture(t, outputSlots = 4) {
     },
     stop() {
       input.port1.postMessage({ type: "stop" });
+    },
+    mark(at, mark) {
+      input.port1.postMessage({ type: "mark", at, mark });
     },
   };
 }

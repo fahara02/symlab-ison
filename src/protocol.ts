@@ -21,11 +21,90 @@ export const sinkFaultGraceMs = 250;
 /**
  * Protocol version exchanged in worker/worklet setup messages. Raise it whenever a message changes shape, so that a
  * worker or worklet left in a cache is refused at setup. 2: structured faults, context notices, `buffered`.
+ * 3: resampling in the worklet, marks, segments, track switches.
  */
-export const protocolVersion = 2;
+export const protocolVersion = 3;
+/** Output samples in one worklet buffer when the worklet resamples: 5 ms at 16 kHz. */
+export const resampledInputSamples = 80;
+/** Default level under which a long stretch is too quiet, in dB below full scale. */
+export const defaultQuietDb = -50;
 
 /** Audio context states reported to a sink. */
 export type ContextState = "running" | "suspended" | "interrupted";
+
+/** Why the microphone went away: the track was muted or ended, its device vanished, or the system took the audio. */
+export type MicLostWhy = "muted" | "ended" | "deviceLost" | "suspended" | "interrupted";
+/** The three kinds of browser voice processing a track may have. */
+export type ProcessingName = "echoCancellation" | "noiseSuppression" | "autoGainControl";
+/** Advice for the person recording. A hint never cuts the sound. */
+export type HintKind = "clipping" | "tooQuiet" | "noWakeLock";
+/** Why samples are missing: render quanta never reached the worklet, or the audio clock fell behind real time. */
+export type GapWhy = "dropped" | "drift";
+
+/** Which input device a track reads, as far as the browser says. Empty strings when it does not. */
+export interface DeviceRef {
+  readonly deviceId: string;
+  readonly groupId: string;
+  readonly label: string;
+}
+
+/** What `getSettings()` says about a track's voice processing; null when the browser does not say. */
+export interface ProcessingReport {
+  readonly echoCancellation: boolean | null;
+  readonly noiseSuppression: boolean | null;
+  readonly autoGainControl: boolean | null;
+}
+
+/** The input device changed. A new segment starts at `atSample`; the frame before it may be short. */
+export interface DeviceChangeMark {
+  readonly type: "deviceChange";
+  readonly atSample: number;
+  readonly segment: number;
+  readonly from: DeviceRef;
+  readonly to: DeviceRef;
+  /** The new device's sample rate, in Hz (0 when the browser does not say). */
+  readonly sampleRate: number;
+}
+
+/** The microphone went away. A new segment starts at `atSample`. */
+export interface MicLostMark {
+  readonly type: "micLost";
+  readonly atSample: number;
+  readonly segment: number;
+  readonly why: MicLostWhy;
+}
+
+/** About `samples` samples (at 16 kHz) are missing before `atSample`. Nothing was padded. A new segment starts here. */
+export interface GapMark {
+  readonly type: "gap";
+  readonly atSample: number;
+  readonly segment: number;
+  readonly samples: number;
+  readonly why: GapWhy;
+}
+
+/** A track's voice processing, as the browser reports it, at the start and after each device change. */
+export interface ProcessingMark extends ProcessingReport {
+  readonly type: "processing";
+  readonly atSample: number;
+}
+
+/** The browser turned on processing the profile asked to be off. */
+export interface ProcessingForcedMark {
+  readonly type: "processingForced";
+  readonly atSample: number;
+  readonly which: ProcessingName;
+}
+
+/** A hint for the person recording: clipping, too quiet, or the screen may sleep. */
+export interface HintMark {
+  readonly type: "hint";
+  readonly atSample: number;
+  readonly kind: HintKind;
+}
+
+/** Marks: typed events placed at a sample position. Those that start a segment carry its number. */
+export type CaptureMark = DeviceChangeMark | MicLostMark | GapMark | ProcessingMark | ProcessingForcedMark | HintMark;
 
 /** Structured failure shared by worker, sink and owner messages. */
 export interface Fault {
@@ -50,6 +129,8 @@ export interface PcmFrame {
   readonly workerAtMs: number;
   /** Frame buffers out of the pool when this frame was sent, this one included: 1 means the sink is keeping up. */
   readonly buffered: number;
+  /** The segment this frame belongs to: 0 at the start, one more at each device change, mic loss or gap. */
+  readonly segment: number;
 }
 
 /** Events delivered to a capture sink. */
@@ -58,7 +139,8 @@ export type CaptureEvent =
   | { readonly type: "track"; readonly state: "muted" | "unmuted" | "ended" }
   | { readonly type: "context"; readonly state: ContextState }
   | { readonly type: "end"; readonly samples: number }
-  | { readonly type: "error"; readonly code: string; readonly message: string; readonly sampleOffset: number };
+  | { readonly type: "error"; readonly code: string; readonly message: string; readonly sampleOffset: number }
+  | CaptureMark;
 
 /** Callback receiving capture events synchronously. */
 export type CaptureEventListener = (event: CaptureEvent) => void;
@@ -81,8 +163,17 @@ export type InputMessage =
       readonly readyAtMs: number;
     }
   | { readonly type: "track"; readonly state: "muted" | "unmuted" | "ended" }
+  | { readonly type: "mark"; readonly at: number; readonly mark: WorkletMark }
   | { readonly type: "stop" }
+  /** The worklet's last message before a new one takes over the input. */
+  | { readonly type: "handOver" }
   | { readonly type: "error"; readonly code?: string; readonly message: string };
+
+/** A mark the worklet places; `at` counts the 16 kHz samples this worklet has produced. */
+export type WorkletMark =
+  | { readonly type: "micLost"; readonly why: MicLostWhy }
+  | { readonly type: "gap"; readonly samples: number; readonly why: GapWhy }
+  | { readonly type: "hint"; readonly kind: "clipping" | "tooQuiet" };
 
 /** Setup message sent from the main thread to the worker. */
 export interface WorkerSetup {
@@ -101,10 +192,13 @@ export interface WorkletSetup {
   readonly inputSlots: number;
   readonly sampleRate?: number;
   readonly version?: number;
+  /** Level under which a long stretch is too quiet, in dB below full scale. */
+  readonly quietDb?: number;
 }
 
 /** Messages sent from the worker back to the main thread. */
-export type WorkerToOwner = "loaded" | "ready" | "drained" | { readonly error: Fault } | { readonly fault: Fault };
+export type WorkerToOwner =
+  "loaded" | "ready" | "drained" | "switched" | { readonly error: Fault } | { readonly fault: Fault };
 
 /** Messages sent from the worklet back to the main thread. */
 export type WorkletToOwner = "ready" | { readonly error: Fault };
@@ -113,6 +207,29 @@ export type WorkletToOwner = "ready" | { readonly error: Fault };
 export interface OwnerContextMessage {
   readonly type: "context";
   readonly state: ContextState;
+}
+
+/** A mark the owner hands the worker to place at the current sample. */
+export type OwnerNote =
+  | Omit<ProcessingMark, "atSample">
+  | Omit<ProcessingForcedMark, "atSample">
+  | { readonly type: "hint"; readonly kind: "noWakeLock" };
+
+/** Note sent from the owner to the worker. */
+export interface OwnerNoteMessage {
+  readonly type: "note";
+  readonly note: OwnerNote;
+}
+
+/** Tells the worker that a new worklet will take over the input at the end of the current one. */
+export interface OwnerSwitchMessage {
+  readonly type: "switch";
+  readonly input: MessagePort;
+  readonly from: DeviceRef;
+  readonly to: DeviceRef;
+  readonly sampleRate: number;
+  readonly processing: ProcessingReport;
+  readonly forced: readonly ProcessingName[];
 }
 
 /** Tells an unknown value apart from a record. */
@@ -184,6 +301,7 @@ export function isWorkerSetup(value: unknown): value is WorkerSetup {
 
 function hasWorkletSizes(value: Record<string, unknown>): boolean {
   if (!isPositiveInteger(value.inputSamples) || !isPositiveInteger(value.inputSlots)) return false;
+  if (value.quietDb !== undefined && !isNumber(value.quietDb)) return false;
   return value.sampleRate === undefined || isPositiveNumber(value.sampleRate);
 }
 
@@ -204,13 +322,55 @@ export function isContextState(value: unknown): value is ContextState {
   return value === "running" || value === "suspended" || value === "interrupted";
 }
 
+/** Tells a mic-loss reason apart from unknown values. */
+export function isMicLostWhy(value: unknown): value is MicLostWhy {
+  return (
+    value === "muted" || value === "ended" || value === "deviceLost" || value === "suspended" || value === "interrupted"
+  );
+}
+
+/** Tells a processing name apart from unknown values. */
+export function isProcessingName(value: unknown): value is ProcessingName {
+  return value === "echoCancellation" || value === "noiseSuppression" || value === "autoGainControl";
+}
+
+function isHintKind(value: unknown): value is HintKind {
+  return value === "clipping" || value === "tooQuiet" || value === "noWakeLock";
+}
+
+function isGapWhy(value: unknown): value is GapWhy {
+  return value === "dropped" || value === "drift";
+}
+
+function isDeviceRef(value: unknown): value is DeviceRef {
+  if (!isRecord(value)) return false;
+  return typeof value.deviceId === "string" && typeof value.groupId === "string" && typeof value.label === "string";
+}
+
+function isFlag(value: unknown): value is boolean | null {
+  return value === null || typeof value === "boolean";
+}
+
+function isProcessingReport(value: Record<string, unknown>): boolean {
+  return isFlag(value.echoCancellation) && isFlag(value.noiseSuppression) && isFlag(value.autoGainControl);
+}
+
+function isWorkletMark(value: unknown): value is WorkletMark {
+  if (!isRecord(value)) return false;
+  if (value.type === "micLost") return isMicLostWhy(value.why);
+  if (value.type === "gap") return isPositiveInteger(value.samples) && isGapWhy(value.why);
+  return value.type === "hint" && (value.kind === "clipping" || value.kind === "tooQuiet");
+}
+
+function isInputError(value: Record<string, unknown>): boolean {
+  return typeof value.message === "string" && (value.code === undefined || typeof value.code === "string");
+}
+
 function isInputControl(value: Record<string, unknown>): boolean {
   if (value.type === "track") return isTrackState(value.state);
-  if (value.type === "stop") return true;
-  if (value.type === "error") {
-    return typeof value.message === "string" && (value.code === undefined || typeof value.code === "string");
-  }
-  return false;
+  if (value.type === "mark") return isNonNegativeInteger(value.at) && isWorkletMark(value.mark);
+  if (value.type === "stop" || value.type === "handOver") return true;
+  return value.type === "error" && isInputError(value);
 }
 
 function hasInputBuffer(value: Record<string, unknown>): boolean {
@@ -249,7 +409,8 @@ function isFrameIntegers(value: Record<string, unknown>): boolean {
     Number.isSafeInteger(value.sequence) &&
     Number.isSafeInteger(value.sampleOffset) &&
     Number.isSafeInteger(value.samples) &&
-    isNonNegativeInteger(value.buffered)
+    isNonNegativeInteger(value.buffered) &&
+    (value.segment === undefined || isNonNegativeInteger(value.segment))
   );
 }
 
@@ -267,9 +428,30 @@ function isFrameEvent(value: Record<string, unknown>): boolean {
   return isFrameIntegers(value) && isFramePayload(value);
 }
 
+function isSegmentMark(value: Record<string, unknown>): boolean {
+  if (!isNonNegativeInteger(value.segment)) return false;
+  if (value.type === "micLost") return isMicLostWhy(value.why);
+  if (value.type === "gap") return isPositiveInteger(value.samples) && isGapWhy(value.why);
+  if (value.type !== "deviceChange") return false;
+  return isDeviceRef(value.from) && isDeviceRef(value.to) && isNonNegativeInteger(value.sampleRate);
+}
+
+function isPlainMark(value: Record<string, unknown>): boolean {
+  if (value.type === "processing") return isProcessingReport(value);
+  if (value.type === "processingForced") return isProcessingName(value.which);
+  return value.type === "hint" && isHintKind(value.kind);
+}
+
+/** Validates a mark: a typed event at a sample position. */
+export function isCaptureMark(value: unknown): value is CaptureMark {
+  if (!isRecord(value) || !isNonNegativeInteger(value.atSample)) return false;
+  return isPlainMark(value) || isSegmentMark(value);
+}
+
 /** Validates an event arriving at a sink. */
 export function isCaptureEvent(value: unknown): value is CaptureEvent {
   if (!isRecord(value)) return false;
+  if (isCaptureMark(value)) return true;
   if (value.type === "track") return isTrackState(value.state);
   if (value.type === "context") return isContextState(value.state);
   if (value.type === "end") return Number.isSafeInteger(value.samples);
@@ -282,9 +464,36 @@ export function isOwnerContextMessage(value: unknown): value is OwnerContextMess
   return isRecord(value) && value.type === "context" && isContextState(value.state);
 }
 
+function isOwnerNote(value: unknown): value is OwnerNote {
+  if (!isRecord(value)) return false;
+  if (value.type === "processing") return isProcessingReport(value);
+  if (value.type === "processingForced") return isProcessingName(value.which);
+  return value.type === "hint" && value.kind === "noWakeLock";
+}
+
+/** Validates a note arriving at the worker. */
+export function isOwnerNoteMessage(value: unknown): value is OwnerNoteMessage {
+  return isRecord(value) && value.type === "note" && isOwnerNote(value.note);
+}
+
+function hasSwitchDevices(value: Record<string, unknown>): boolean {
+  return isDeviceRef(value.from) && isDeviceRef(value.to) && isNonNegativeInteger(value.sampleRate);
+}
+
+function hasSwitchProcessing(value: Record<string, unknown>): boolean {
+  if (!isRecord(value.processing) || !isProcessingReport(value.processing)) return false;
+  return Array.isArray(value.forced) && value.forced.every(isProcessingName);
+}
+
+/** Validates a track switch arriving at the worker. */
+export function isOwnerSwitchMessage(value: unknown): value is OwnerSwitchMessage {
+  if (!isRecord(value) || value.type !== "switch" || !isMessagePortLike(value.input)) return false;
+  return hasSwitchDevices(value) && hasSwitchProcessing(value);
+}
+
 /** Validates a message arriving from the worker. */
 export function isWorkerToOwner(value: unknown): value is WorkerToOwner {
-  if (value === "loaded" || value === "ready" || value === "drained") return true;
+  if (value === "loaded" || value === "ready" || value === "drained" || value === "switched") return true;
   if (!isRecord(value)) return false;
   if ("error" in value) return isFault(value.error);
   return "fault" in value && isFault(value.fault);

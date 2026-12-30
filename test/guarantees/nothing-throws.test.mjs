@@ -6,7 +6,10 @@ import { consumeCapture, isIsonError, IsonError, prepareCapture, startCapture } 
 import { toIsonError } from "../../dist/errors.js";
 import {
   isCaptureEvent,
+  isCaptureMark,
   isInputMessage,
+  isOwnerNoteMessage,
+  isOwnerSwitchMessage,
   isSinkReply,
   isWorkletSetup,
   isWorkerSetup,
@@ -193,4 +196,69 @@ test("worker fatal failure settles with the terminal error and preserves offset"
   assert.equal(error.code, "BUFFER_EXHAUSTED");
   assert.equal(error.message, "Ison output buffer exhausted");
   assert.equal(error.sampleOffset, 320);
+});
+
+test("mark guards accept every documented mark and refuse malformed ones", () => {
+  const device = { deviceId: "a", groupId: "g", label: "" };
+  const valid = [
+    { type: "deviceChange", atSample: 0, segment: 1, from: device, to: device, sampleRate: 48_000 },
+    { type: "micLost", atSample: 5, segment: 2, why: "interrupted" },
+    { type: "gap", atSample: 5, segment: 3, samples: 160, why: "drift" },
+    { type: "processing", atSample: 0, echoCancellation: true, noiseSuppression: null, autoGainControl: false },
+    { type: "processingForced", atSample: 0, which: "noiseSuppression" },
+    { type: "hint", atSample: 9, kind: "tooQuiet" },
+  ];
+  for (const mark of valid) {
+    assert.equal(isCaptureMark(mark), true, mark.type);
+    assert.equal(isCaptureEvent(mark), true, mark.type);
+  }
+  const invalid = [
+    { ...valid[0], from: { deviceId: 1 } },
+    { ...valid[1], why: "stolen" },
+    { ...valid[1], segment: -1 },
+    { ...valid[2], samples: 0 },
+    { ...valid[3], echoCancellation: "on" },
+    { ...valid[4], which: "reverb" },
+    { ...valid[5], kind: "loud" },
+    { ...valid[5], atSample: 1.5 },
+  ];
+  for (const mark of invalid) assert.equal(isCaptureEvent(mark), false, JSON.stringify(mark));
+  assert.equal(isInputMessage({ type: "mark", at: 3, mark: { type: "gap", samples: 2, why: "dropped" } }), true);
+  assert.equal(isInputMessage({ type: "mark", at: -1, mark: { type: "hint", kind: "clipping" } }), false);
+  assert.equal(isInputMessage({ type: "mark", at: 0, mark: { type: "hint", kind: "noWakeLock" } }), false);
+  assert.equal(isInputMessage({ type: "handOver" }), true);
+  assert.equal(isOwnerNoteMessage({ type: "note", note: { type: "hint", kind: "noWakeLock" } }), true);
+  assert.equal(isOwnerNoteMessage({ type: "note", note: { type: "hint", kind: "clipping" } }), false);
+  const port = { postMessage() {} };
+  const processing = { echoCancellation: null, noiseSuppression: null, autoGainControl: null };
+  const switchMessage = {
+    type: "switch",
+    input: port,
+    from: device,
+    to: device,
+    sampleRate: 0,
+    processing,
+    forced: [],
+  };
+  assert.equal(isOwnerSwitchMessage(switchMessage), true);
+  assert.equal(isOwnerSwitchMessage({ ...switchMessage, forced: ["reverb"] }), false);
+  assert.equal(isWorkerToOwner("switched"), true);
+});
+
+test("asking for Opus, or a bad mark option, is a typed rejection and never a synchronous throw", async () => {
+  const track = { kind: "audio", readyState: "live" };
+  const cases = [
+    [{ onEvent() {}, encoding: "opus" }, "NOT_YET"],
+    [{ onEvent() {}, quietDb: 5 }, "INVALID_OPTIONS"],
+    [{ onEvent() {}, wakeLock: "yes" }, "INVALID_OPTIONS"],
+    [{ onEvent() {}, whenTrackEnds: "later" }, "INVALID_OPTIONS"],
+    [{ onEvent() {}, processing: { reverb: false } }, "INVALID_OPTIONS"],
+  ];
+  for (const [options, code] of cases) {
+    let started;
+    assert.doesNotThrow(() => {
+      started = startCapture(track, options);
+    });
+    await assert.rejects(started, (error) => isIsonError(error) && error.code === code);
+  }
 });

@@ -2,9 +2,13 @@
 import type {
   CaptureAssets,
   CaptureEvent,
+  CaptureMark,
   CaptureOptions,
   CaptureSession,
+  DeviceChangeMark,
+  GapMark,
   IsonErrorCode,
+  MicLostMark,
   PcmFrame,
   PreparedCapture,
 } from "../dist/index.js";
@@ -67,6 +71,7 @@ const frame: PcmFrame = {
   captureReadyAtMs: 0,
   workerAtMs: 0,
   buffered: 1,
+  segment: 0,
 };
 // @ts-expect-error frame fields are readonly
 frame.samples = 1;
@@ -86,3 +91,32 @@ void noSink;
 new IsonError("INVALID_OPTIONS", "message", { stage: "options" });
 // @ts-expect-error unknown error codes are rejected
 new IsonError("NOPE", "message");
+
+export type MarksAreEvents = Expect<Equal<Extract<CaptureEvent, CaptureMark>, CaptureMark>>;
+export type DeviceChangeHasSample = Expect<Equal<DeviceChangeMark["atSample"], number>>;
+export type MicLostWhyIsTyped = Expect<
+  Equal<MicLostMark["why"], "muted" | "ended" | "deviceLost" | "suspended" | "interrupted">
+>;
+export type GapHasSamples = Expect<Equal<GapMark["samples"], number>>;
+export type EncodingIsReserved = Expect<Equal<CaptureOptions["encoding"], "pcm" | "opus" | undefined>>;
+
+const marks: CaptureOptions = {
+  onEvent(event) {
+    if (event.type === "deviceChange") void [event.from.deviceId, event.to.label, event.sampleRate, event.segment];
+    if (event.type === "micLost") void event.why;
+    if (event.type === "gap") void event.samples;
+    if (event.type === "processingForced") void event.which;
+    if (event.type === "hint") void event.kind;
+  },
+  processing: { echoCancellation: false },
+  quietDb: -45,
+  wakeLock: false,
+  whenTrackEnds: "wait",
+};
+void marks;
+const switched: Promise<void> = session.switchTrack({} as MediaStreamTrack);
+void switched;
+new IsonError("NOT_YET", "Opus waits on a quality gate");
+// @ts-expect-error processing names are checked
+const badProcessing: CaptureOptions = { onEvent: () => undefined, processing: { reverb: false } };
+void badProcessing;

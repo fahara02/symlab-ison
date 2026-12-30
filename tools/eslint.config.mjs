@@ -55,8 +55,9 @@ const documentation = {
 const LAYERS = [
   ["errors", "protocol", "deferred", "pcm"],
   ["contracts", "frame-pool"],
-  ["resampler", "settings", "sink"],
-  ["resources"],
+  ["resampler", "settings", "sink", "track-info", "wake-lock", "watch"],
+  ["resources", "tap"],
+  ["source"],
   ["session", "worker-capture", "worklet"],
   ["capture", "worker"],
   ["index"],

@@ -34,3 +34,32 @@ test("worker processes input messages in order and refuses a later gap", { timeo
   assert.equal(events.events[0].sampleOffset, 0);
   assert.equal(events.events[1].sampleOffset, 320);
 });
+
+test("a gap or a mic loss is marked between two samples and starts a segment; nothing is padded", async (t) => {
+  const { protocolVersion } = await import("../../dist/protocol.js");
+  const fixture = await workerFixture(t, 8, protocolVersion);
+  const events = collectEvents(fixture.output);
+  fixture.send(0, new Float32Array(100).fill(0.25));
+  fixture.mark(100, { type: "gap", samples: 1280, why: "dropped" });
+  fixture.send(100, new Float32Array(400).fill(0.25));
+  fixture.mark(500, { type: "micLost", why: "interrupted" });
+  fixture.mark(500, { type: "hint", kind: "clipping" });
+  fixture.send(500, new Float32Array(20).fill(0.25));
+  fixture.stop();
+  await events.waitFor((items) => items.some((item) => item.type === "end"));
+  const layout = events.events.map((event) =>
+    event.type === "frame"
+      ? ["frame", event.sampleOffset, event.samples, event.segment]
+      : [event.type, event.atSample ?? event.samples, event.segment],
+  );
+  assert.deepEqual(layout, [
+    ["frame", 0, 100, 0],
+    ["gap", 100, 1],
+    ["frame", 100, 320, 1],
+    ["frame", 420, 80, 1],
+    ["micLost", 500, 2],
+    ["hint", 500, undefined],
+    ["frame", 500, 20, 2],
+    ["end", 520, undefined],
+  ]);
+});

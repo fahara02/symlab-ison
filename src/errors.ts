@@ -20,6 +20,7 @@ export type IsonErrorCode =
   | "WORKLET_FAILED"
   | "SINK_FAILED"
   | "PROTOCOL"
+  | "NOT_YET"
   | "CAPTURE_FAILED";
 
 const errorCodes: readonly string[] = [
@@ -41,6 +42,7 @@ const errorCodes: readonly string[] = [
   "WORKLET_FAILED",
   "SINK_FAILED",
   "PROTOCOL",
+  "NOT_YET",
   "CAPTURE_FAILED",
 ];
 

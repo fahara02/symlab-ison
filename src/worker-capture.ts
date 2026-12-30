@@ -11,9 +11,12 @@ import {
   type ContextState,
   type Fault,
   type InputMessage,
+  type OwnerNote,
+  type OwnerSwitchMessage,
   type SinkReply,
   type WorkerSetup,
   type WorkerToOwner,
+  type WorkletMark,
 } from "./protocol.js";
 import { StreamingResampler } from "./resampler.js";
 
@@ -24,7 +27,7 @@ export interface WorkerOwner {
 
 /** Owns one worker capture: ports, buffer pool, resampler and drain state. */
 export class WorkerCapture {
-  private readonly input: MessagePort;
+  private input: MessagePort;
   private readonly output: MessagePort;
   private readonly inputRate: number;
   private readonly frameSamples: number;
@@ -43,6 +46,13 @@ export class WorkerCapture {
   private inputOffset = 0;
   private inputFirstAtMs = 0;
   private failure: Fault | undefined;
+  private segment = 0;
+  /** The output offset where the current input port's samples begin. */
+  private portBase = 0;
+  private pending: OwnerSwitchMessage | undefined;
+  /** The old worklet has ended its stream before the switch message arrived. */
+  private handOverDue = false;
+  private readonly queued: unknown[] = [];
 
   constructor(setup: WorkerSetup, owner: WorkerOwner) {
     this.input = setup.input;
@@ -63,6 +73,26 @@ export class WorkerCapture {
     this.output.postMessage({ type: "context", state } satisfies CaptureEvent);
   }
 
+  /** Places a mark from the owner at the next sample. */
+  sendNote(note: OwnerNote): void {
+    if (!this.contextEnabled || this.status !== "running") return;
+    this.output.postMessage({ ...note, atSample: this.offset + this.filled } satisfies CaptureEvent);
+  }
+
+  /** Readies a new worklet's port; it takes over when the current one stops. */
+  beginSwitch(message: OwnerSwitchMessage): void {
+    if (this.status !== "running" || this.pending) {
+      message.input.close();
+      return;
+    }
+    this.pending = message;
+    message.input.onmessage = ({ data }: MessageEvent<unknown>) => {
+      if (this.pending === message) this.queued.push(data);
+      else this.handleInput(data);
+    };
+    if (this.handOverDue) this.handOver(message);
+  }
+
   private handleInput(data: unknown): void {
     if (this.status !== "running") return;
     try {
@@ -76,8 +106,50 @@ export class WorkerCapture {
   private dispatchInput(data: InputMessage): void {
     if (data.type === "input") this.acceptInput(data);
     else if (data.type === "track") this.output.postMessage(data);
+    else if (data.type === "mark") this.placeMark(data.mark);
     else if (data.type === "error") this.failInputError(data);
-    else this.stopCapture();
+    else if (data.type === "stop") this.stopCapture();
+    else if (this.pending) this.handOver(this.pending);
+    else this.handOverDue = true;
+  }
+
+  /** Ends the frame in hand, so no frame spans two segments, and starts the next segment. */
+  private cut(): void {
+    this.sendFrame();
+    this.segment++;
+  }
+
+  private placeMark(mark: WorkletMark): void {
+    if (!this.contextEnabled) return;
+    if (mark.type === "hint") {
+      this.output.postMessage({ ...mark, atSample: this.offset + this.filled } satisfies CaptureEvent);
+      return;
+    }
+    this.cut();
+    this.output.postMessage({ ...mark, atSample: this.offset, segment: this.segment } satisfies CaptureEvent);
+  }
+
+  /** The old worklet has sent its last sample: the new one's samples start a segment here. */
+  private handOver(next: OwnerSwitchMessage): void {
+    this.cut();
+    const atSample = this.offset;
+    const { from, to, sampleRate: rate, processing, forced } = next;
+    if (this.contextEnabled) {
+      this.output.postMessage({ type: "deviceChange", atSample, segment: this.segment, from, to, sampleRate: rate });
+      if (Object.values(processing).some((value) => value !== null)) {
+        this.output.postMessage({ type: "processing", atSample, ...processing } satisfies CaptureEvent);
+      }
+      for (const which of forced) this.output.postMessage({ type: "processingForced", atSample, which });
+    }
+    this.input.onmessage = null;
+    this.input.close();
+    this.input = next.input;
+    this.portBase = atSample;
+    this.received = 0;
+    this.pending = undefined;
+    this.handOverDue = false;
+    this.owner.postMessage("switched");
+    for (const data of this.queued.splice(0)) this.handleInput(data);
   }
 
   private failInputError(data: Extract<InputMessage, { type: "error" }>): void {
@@ -88,7 +160,7 @@ export class WorkerCapture {
   private acceptInput(data: Extract<InputMessage, { type: "input" }>): void {
     if (data.offset !== this.received) throw new IsonError("INPUT_GAP", "Ison input sample gap", { stage: "worker" });
     this.received += data.samples;
-    this.inputOffset = data.offset;
+    this.inputOffset = this.portBase + data.offset;
     this.inputFirstAtMs = data.firstAtMs;
     this.captureReadyAtMs = data.readyAtMs;
     const samples = new Float32Array(data.data, 0, data.samples);
@@ -166,6 +238,7 @@ export class WorkerCapture {
         captureReadyAtMs: this.captureReadyAtMs,
         workerAtMs: performance.timeOrigin + performance.now(),
         buffered: this.pool.inUse,
+        segment: this.segment,
       } satisfies CaptureEvent,
       [pcm],
     );

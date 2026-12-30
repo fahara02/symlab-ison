@@ -1,6 +1,14 @@
 /** Worker entry: validates setup messages and hands capture to WorkerCapture. */
 import { isIsonError, IsonError, type IsonErrorCode } from "./errors.js";
-import { isOwnerContextMessage, isPrepareMessage, isWorkerSetup, type Fault, type WorkerSetup } from "./protocol.js";
+import {
+  isOwnerContextMessage,
+  isOwnerNoteMessage,
+  isOwnerSwitchMessage,
+  isPrepareMessage,
+  isWorkerSetup,
+  type Fault,
+  type WorkerSetup,
+} from "./protocol.js";
 import { WorkerCapture, type WorkerOwner } from "./worker-capture.js";
 
 interface WorkerScope extends WorkerOwner {
@@ -48,6 +56,8 @@ function handleMessage(data: unknown, scope: WorkerScope): void {
     return;
   }
   if (isOwnerContextMessage(data)) capture.sendContext(data.state);
+  else if (isOwnerNoteMessage(data)) capture.sendNote(data.note);
+  else if (isOwnerSwitchMessage(data)) capture.beginSwitch(data);
   else scope.postMessage({ error: { code: "PROTOCOL", message: "Ison invalid worker message", sampleOffset: 0 } });
 }
 

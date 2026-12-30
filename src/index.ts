@@ -2,14 +2,31 @@
  * The public API: everything an application needs, grouped by layer.
  *
  *   errors/      IsonError, isIsonError, codes          typed failures with stage and offset context
- *   protocol/    sampleRate, CaptureEvent, PcmFrame     wire contracts and runtime guards
+ *   protocol/    sampleRate, CaptureEvent, CaptureMark  wire contracts, marks and runtime guards
  *   pcm/         pcm16ToFloat32                         PCM16 compatibility view
  *   sink/        consumeCapture                         callback sink with buffer recycling
  *   capture/     prepareCapture, startCapture           prepare before a gesture or start now
  */
 
 export { IsonError, isIsonError, type IsonErrorCode, type IsonErrorDetails } from "./errors.js";
-export { sampleRate, type CaptureEvent, type PcmFrame } from "./protocol.js";
+export {
+  sampleRate,
+  type CaptureEvent,
+  type CaptureMark,
+  type DeviceChangeMark,
+  type DeviceRef,
+  type GapMark,
+  type GapWhy,
+  type HintKind,
+  type HintMark,
+  type MicLostMark,
+  type MicLostWhy,
+  type PcmFrame,
+  type ProcessingForcedMark,
+  type ProcessingMark,
+  type ProcessingName,
+  type ProcessingReport,
+} from "./protocol.js";
 export type {
   CaptureAssets,
   CaptureOptions,

@@ -5,14 +5,27 @@ import { IsonError, toIsonError } from "./errors.js";
 import { isWorkerToOwner, sampleRate } from "./protocol.js";
 import { isValidContextRate, validateAssets } from "./settings.js";
 
+/** An audio context with the worklet module loading in it. */
+export interface OpenedContext {
+  readonly context: AudioContext;
+  readonly ready: Promise<void>;
+}
+
 /** Live resources owned by one prepared or running capture. */
 export interface CaptureResources {
+  /** The current audio context. */
   readonly context: AudioContext;
   readonly worker: Worker;
+  /** The worker and the current context's worklet module have loaded. */
   readonly ready: Promise<void>;
+  /** True when the context's rate was chosen, so no other rate is worth a retry. */
   readonly deviceRate: boolean;
   isClosed(): boolean;
   close(): void;
+  /** Opens another context at `rate` with the worklet module; the current one stays until `adopt`. */
+  openContext(rate: number): OpenedContext;
+  /** Makes an opened context the current one and closes the one before. */
+  adopt(opened: OpenedContext): void;
 }
 
 interface ContextBundle {
@@ -58,10 +71,22 @@ function requireWorklet(context: AudioContext): void {
 }
 
 interface ResourceState {
-  readonly context: AudioContext;
+  context: AudioContext;
+  worklet: Promise<unknown>;
+  deviceRate: boolean;
   readonly loaded: Deferred;
+  readonly opened: Set<AudioContext>;
+  readonly workletUrl: string;
   worker: Worker | undefined;
   closed: boolean;
+}
+
+function closeContext(context: AudioContext): void {
+  try {
+    void Promise.resolve(context.close()).catch(() => undefined);
+  } catch {
+    return;
+  }
 }
 
 function closeResources(state: ResourceState): void {
@@ -69,7 +94,33 @@ function closeResources(state: ResourceState): void {
   state.closed = true;
   state.loaded.reject(new IsonError("RESOURCES_CLOSED", "Ison capture resources closed", { stage: "resources" }));
   state.worker?.terminate();
-  void state.context.close().catch(() => undefined);
+  closeContext(state.context);
+  for (const context of state.opened) closeContext(context);
+  state.opened.clear();
+}
+
+function openExtra(state: ResourceState, rate: number): OpenedContext {
+  if (state.closed) throw new IsonError("RESOURCES_CLOSED", "Ison capture resources closed", { stage: "resources" });
+  const context = openContext(rate);
+  requireWorklet(context);
+  state.opened.add(context);
+  let worklet: Promise<void>;
+  try {
+    worklet = Promise.resolve(context.audioWorklet.addModule(state.workletUrl)).then(() => undefined);
+  } catch (error) {
+    worklet = Promise.reject(toIsonError(error, "WORKLET_LOAD_FAILED", "resources"));
+  }
+  void worklet.catch(() => undefined);
+  return { context, ready: Promise.all([worklet, state.loaded.promise]).then(() => undefined) };
+}
+
+function adoptContext(state: ResourceState, opened: OpenedContext): void {
+  if (opened.context === state.context) return;
+  state.opened.delete(opened.context);
+  closeContext(state.context);
+  state.context = opened.context;
+  state.worklet = opened.ready;
+  state.deviceRate = true;
 }
 
 function createWorker(options: CaptureAssets): Worker {
@@ -77,10 +128,9 @@ function createWorker(options: CaptureAssets): Worker {
   return new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
 }
 
-function wireResources(state: ResourceState, options: CaptureAssets): { ready: Promise<void> } {
-  const worklet = state.context.audioWorklet.addModule(
-    String(options.workletUrl ?? new URL("./worklet.js", import.meta.url)),
-  );
+function wireResources(state: ResourceState, options: CaptureAssets): void {
+  const worklet = state.context.audioWorklet.addModule(state.workletUrl);
+  state.worklet = worklet;
   const loaded = state.loaded;
   const ready = Promise.all([worklet, loaded.promise]).then(() => undefined);
   void ready.catch(() => closeResources(state));
@@ -94,7 +144,25 @@ function wireResources(state: ResourceState, options: CaptureAssets): { ready: P
     loaded.reject(new IsonError("WORKER_LOAD_FAILED", "Ison Worker failed to load", { stage: "resources" }));
   };
   worker.postMessage({ type: "prepare" });
-  return { ready };
+}
+
+function resourcesOf(state: ResourceState, worker: Worker): CaptureResources {
+  return {
+    get context() {
+      return state.context;
+    },
+    worker,
+    get ready() {
+      return Promise.all([state.worklet, state.loaded.promise]).then(() => undefined);
+    },
+    get deviceRate() {
+      return state.deviceRate;
+    },
+    isClosed: () => state.closed,
+    close: () => closeResources(state),
+    openContext: (rate) => openExtra(state, rate),
+    adopt: (opened) => adoptContext(state, opened),
+  };
 }
 
 /** Loads the audio graph and worker before a user gesture asks to start. */
@@ -102,19 +170,21 @@ export function loadCaptureResources(options: CaptureAssets = {}): CaptureResour
   validateAssets(options);
   const bundle = openContextWithFallback(options, true);
   requireWorklet(bundle.context);
-  const state: ResourceState = { context: bundle.context, loaded: deferred(), worker: undefined, closed: false };
+  const state: ResourceState = {
+    context: bundle.context,
+    worklet: Promise.resolve(),
+    deviceRate: bundle.deviceRate,
+    loaded: deferred(),
+    opened: new Set(),
+    workletUrl: String(options.workletUrl ?? new URL("./worklet.js", import.meta.url)),
+    worker: undefined,
+    closed: false,
+  };
   try {
-    const { ready } = wireResources(state, options);
+    wireResources(state, options);
     const worker = state.worker;
     if (!worker) throw new IsonError("WORKER_LOAD_FAILED", "Ison Worker failed to load", { stage: "resources" });
-    return {
-      context: bundle.context,
-      worker,
-      ready,
-      deviceRate: bundle.deviceRate,
-      isClosed: () => state.closed,
-      close: () => closeResources(state),
-    };
+    return resourcesOf(state, worker);
   } catch (error) {
     closeResources(state);
     throw toIsonError(error, "WORKER_LOAD_FAILED", "resources");
