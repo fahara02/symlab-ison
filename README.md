@@ -43,11 +43,10 @@ npm install @fhr-den/symlab-ison
 
 ```ts
 import { prepareCapture } from "@fhr-den/symlab-ison";
-import workerUrl from "@fhr-den/symlab-ison/worker.js?worker&url"; // Vite syntax
-import workletUrl from "@fhr-den/symlab-ison/worklet.js?url";
 
-// When the page opens. Loads the code; does not touch the microphone.
-const prepared = prepareCapture({ workerUrl, workletUrl });
+// When the page opens. Loads the code; does not touch the microphone. Vite and webpack 5 find the worker and the
+// worklet themselves (see "Bundlers and Content-Security-Policy").
+const prepared = prepareCapture();
 
 recordButton.onclick = async () => {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -74,8 +73,51 @@ A prepared capture starts once. To record again, prepare again. If you do not ne
 > `event.pcm` is only yours until `onEvent` returns. Then Ison reuses it. Copy what you keep, as `slice` does above, and
 > do not make `onEvent` async: that ends the capture.
 
-Not using Vite? Serve the whole `dist/` folder from your own origin and pass the URLs of `worker.js` and `worklet.js`;
-they import their neighbours. Put the version in the path, so an update never meets an old copy.
+No bundler? Serve the whole `dist/` folder from your own origin and import `dist/index.js`: the worker and the worklet
+sit beside it in `dist/assets/`. Put the version in the path, so an update never meets an old copy.
+
+## Bundlers and Content-Security-Policy
+
+Ison runs under a strict Content-Security-Policy and in a bundler's production build with no settings. It has no inline
+scripts, no `blob:` or `data:` workers and no `eval`, and it does not need cross-origin isolation (it shares no memory
+between threads; everything goes over `MessagePort`s).
+
+**The directives it needs**, for a page served from your own origin:
+
+```text
+script-src 'self'; worker-src 'self'
+```
+
+- `script-src 'self'`: the page's modules, and the worklet. `audioWorklet.addModule` is checked against `script-src`.
+- `worker-src 'self'`: the capture worker. Without `worker-src` the browser falls back to `child-src`, then
+  `script-src`, then `default-src`; say it outright so a later change elsewhere does not block the worker.
+- Nothing else. Ison opens no connections (`connect-src` is your sink's business) and plays nothing (`media-src` is not
+  needed for the microphone). If you serve the two files from a CDN, add its origin to both directives.
+
+**Vite.** Nothing to set for `vite build`. The default URLs are written as
+`new Worker(new URL("./assets/ison-worker.js", import.meta.url), { type: "module" })` and
+`audioWorklet.addModule(new URL("./assets/ison-worklet.js", import.meta.url))`, so Vite bundles the worker and emits the
+worklet as a hashed file. Both files are self-contained, so they load wherever they land. For `vite dev`, keep the
+package out of dependency pre-bundling, which moves files and breaks `import.meta.url`:
+`optimizeDeps: { exclude: ["@fhr-den/symlab-ison"] }`.
+
+**webpack 5.** Nothing to set: it bundles `new Worker(new URL(…))` and emits the worklet as an asset. To have webpack
+treat the worklet as a worker entry instead, add `"*context.audioWorklet.addModule()"` to
+`module.parser.javascript.worker`; either works, since the file has no imports.
+
+**Serving the files yourself.** `@fhr-den/symlab-ison/worker` and `@fhr-den/symlab-ison/worklet` are the two files,
+each with no imports. Copy them to your static folder (put the version in the path) and pass their URLs:
+
+```ts
+const prepared = prepareCapture({
+  workerUrl: "/static/ison-1.4.0/ison-worker.js",
+  workletUrl: "/static/ison-1.4.0/ison-worklet.js",
+});
+```
+
+With Vite you can also let it emit them:
+`import workerUrl from "@fhr-den/symlab-ison/worker?worker&url"` and
+`import workletUrl from "@fhr-den/symlab-ison/worklet?url"`.
 
 ## Rust and Dart
 
@@ -171,20 +213,20 @@ The worklet's work per 128-sample quantum is fixed, and it allocates nothing but
 
 ## Options
 
-| Option                    | Default            | What it does                                                                     |
-| ------------------------- | ------------------ | -------------------------------------------------------------------------------- |
-| `frameMs`                 | `20`               | `10` halves the wait for each frame and doubles their number                     |
-| `bufferMs`                | `300`              | How long your code may stall before the capture ends. Up to 5000                 |
-| `timeoutMs`               | `5000`             | The longest that starting, and stopping, may take                                |
-| `contextRate`             | the track's rate   | A number forces that rate (16000: the browser converts); `"device"` its default  |
-| `sink`                    | none               | A `MessagePort` in place of `onEvent`; read it with `consumeCapture` in a worker |
-| `workerUrl`, `workletUrl` | beside the package | Where your server keeps the two files                                            |
-| `processing`              | the constraints    | The processing your profile wants, e.g. `{ echoCancellation: false }`            |
-| `quietDb`                 | `-50`              | Under this level for 10 s earns a `tooQuiet` hint                                |
-| `wakeLock`                | `true`             | Keep the screen awake while recording, where the browser allows                  |
-| `whenTrackEnds`           | `"stop"`           | `"wait"` keeps the capture open for `switchTrack`                                |
-| `sankshep`                | `false`            | The optional compressed path: see [Sankshep](#sankshep-off-by-default-gated)     |
-| `encoding`                | `"pcm"`            | The old spelling: `"opus"` means `sankshep: true`                                |
+| Option                    | Default                             | What it does                                                                     |
+| ------------------------- | ----------------------------------- | -------------------------------------------------------------------------------- |
+| `frameMs`                 | `20`                                | `10` halves the wait for each frame and doubles their number                     |
+| `bufferMs`                | `300`                               | How long your code may stall before the capture ends. Up to 5000                 |
+| `timeoutMs`               | `5000`                              | The longest that starting, and stopping, may take                                |
+| `contextRate`             | the track's rate                    | A number forces that rate (16000: the browser converts); `"device"` its default  |
+| `sink`                    | none                                | A `MessagePort` in place of `onEvent`; read it with `consumeCapture` in a worker |
+| `workerUrl`, `workletUrl` | beside the package (`dist/assets/`) | Where your server keeps the two files                                            |
+| `processing`              | the constraints                     | The processing your profile wants, e.g. `{ echoCancellation: false }`            |
+| `quietDb`                 | `-50`                               | Under this level for 10 s earns a `tooQuiet` hint                                |
+| `wakeLock`                | `true`                              | Keep the screen awake while recording, where the browser allows                  |
+| `whenTrackEnds`           | `"stop"`                            | `"wait"` keeps the capture open for `switchTrack`                                |
+| `sankshep`                | `false`                             | The optional compressed path: see [Sankshep](#sankshep-off-by-default-gated)     |
+| `encoding`                | `"pcm"`                             | The old spelling: `"opus"` means `sankshep: true`                                |
 
 Sending frames from the worker that owns your socket? Pass `sink` and the page's thread never touches the sound.
 

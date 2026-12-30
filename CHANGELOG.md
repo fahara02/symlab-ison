@@ -20,6 +20,18 @@ All notable changes to `@fhr-den/symlab-ison` are documented here. The project f
     same. Native capture does not encode (it would need libopus).
 - Frames say `codec: "pcm"`. Protocol version 4.
 - `docs/requirements.md` and `npm run check:requirements`: every requirement covered by a test.
+- Subpath exports `@fhr-den/symlab-ison/worker` and `@fhr-den/symlab-ison/worklet`: the worker and the worklet, each one
+  file with no imports (`dist/assets/`), for hosts that copy or serve them. `./worker.js` and `./worklet.js` now point at
+  the same files.
+- README: "Bundlers and Content-Security-Policy", the directives Ison needs (`script-src 'self'; worker-src 'self'`),
+  Vite and webpack notes, and how to serve the two files yourself.
+
+### Fixed
+
+- Bundlers: the default worklet URL is now written inside `audioWorklet.addModule(new URL(…, import.meta.url))`, and
+  the worker and worklet it points at load alone. Before, Vite and webpack emitted `worklet.js` as a file of its own,
+  and its imports of its neighbours did not resolve in the production build. `workerUrl` and `workletUrl` work as
+  before; nothing on the default path is inline, `blob:` or `data:`.
 
 ## [1.4.0-rc.1] - 2026-12-30
 

@@ -76,9 +76,21 @@ interface ResourceState {
   deviceRate: boolean;
   readonly loaded: Deferred;
   readonly opened: Set<AudioContext>;
-  readonly workletUrl: string;
+  readonly workletUrl: string | undefined;
   worker: Worker | undefined;
   closed: boolean;
+}
+
+/**
+ * Loads the worklet module into `context`. The default URL is written out inside the call, so bundlers (Vite, webpack
+ * 5) find the file and emit it; the file has no imports, so it loads wherever it is emitted.
+ */
+function addWorklet(context: AudioContext, workletUrl: string | undefined): Promise<void> {
+  const loading =
+    workletUrl === undefined
+      ? context.audioWorklet.addModule(new URL("./assets/ison-worklet.js", import.meta.url))
+      : context.audioWorklet.addModule(workletUrl);
+  return Promise.resolve(loading).then(() => undefined);
 }
 
 function closeContext(context: AudioContext): void {
@@ -106,7 +118,7 @@ function openExtra(state: ResourceState, rate: number): OpenedContext {
   state.opened.add(context);
   let worklet: Promise<void>;
   try {
-    worklet = Promise.resolve(context.audioWorklet.addModule(state.workletUrl)).then(() => undefined);
+    worklet = addWorklet(context, state.workletUrl);
   } catch (error) {
     worklet = Promise.reject(toIsonError(error, "WORKLET_LOAD_FAILED", "resources"));
   }
@@ -123,13 +135,14 @@ function adoptContext(state: ResourceState, opened: OpenedContext): void {
   state.deviceRate = true;
 }
 
+/** The default URL is written out inside `new Worker`, where Vite and webpack 5 look for a worker to bundle. */
 function createWorker(options: CaptureAssets): Worker {
   if (options.workerUrl) return new Worker(options.workerUrl, { type: "module" });
-  return new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+  return new Worker(new URL("./assets/ison-worker.js", import.meta.url), { type: "module" });
 }
 
 function wireResources(state: ResourceState, options: CaptureAssets): void {
-  const worklet = state.context.audioWorklet.addModule(state.workletUrl);
+  const worklet = addWorklet(state.context, state.workletUrl);
   state.worklet = worklet;
   const loaded = state.loaded;
   const ready = Promise.all([worklet, loaded.promise]).then(() => undefined);
@@ -176,7 +189,7 @@ export function loadCaptureResources(options: CaptureAssets = {}): CaptureResour
     deviceRate: bundle.deviceRate,
     loaded: deferred(),
     opened: new Set(),
-    workletUrl: String(options.workletUrl ?? new URL("./worklet.js", import.meta.url)),
+    workletUrl: options.workletUrl === undefined ? undefined : String(options.workletUrl),
     worker: undefined,
     closed: false,
   };

@@ -27,7 +27,9 @@
   },
   "sideEffects": [
     "./dist/worker.js",
-    "./dist/worklet.js"
+    "./dist/worklet.js",
+    "./dist/assets/ison-worker.js",
+    "./dist/assets/ison-worklet.js"
   ],
   "type": "module",
   "types": "./dist/index.d.ts",
@@ -36,15 +38,18 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./worklet.js": "./dist/worklet.js",
-    "./worker.js": "./dist/worker.js"
+    "./worker": "./dist/assets/ison-worker.js",
+    "./worklet": "./dist/assets/ison-worklet.js",
+    "./worker.js": "./dist/assets/ison-worker.js",
+    "./worklet.js": "./dist/assets/ison-worklet.js",
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
     "CHANGELOG.md"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node tools/bundle-assets.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.types.json",
     "lint": "eslint -c tools/eslint.config.mjs .",
     "format": "prettier --config tools/prettier.config.mjs --write \"**/*.{ts,mjs,md}\"",
@@ -59,6 +64,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "esbuild": "^0.25.12",
     "eslint": "^9.39.5",
     "eslint-plugin-jsdoc": "^50.8.0",
     "prettier": "^3.10.3",
