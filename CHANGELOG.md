@@ -5,6 +5,8 @@ All notable changes to `@fhr-den/symlab-ison` are documented here. The project f
 
 ## Unreleased
 
+## [1.4.0] - 2026-12-31
+
 ### Added
 
 - **Sankshep**, an optional compressed path for weak links. It uses the Opus codec through WebCodecs' `AudioEncoder`.
